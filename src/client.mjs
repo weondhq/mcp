@@ -1,27 +1,172 @@
-const DEFAULT_API_URL = 'https://api.weond.com';
-const TOKEN_SCRUB_RE =
-  /(weond_pat_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|sbp_[a-zA-Z0-9_]+|re_[a-zA-Z0-9_]+|sntrys_[a-zA-Z0-9_]+)/gi;
+import { ToolValidationError, assertSafeDomainId, assertSafePathId } from './validate.mjs';
 
-export function scrubSecrets(text) {
-  return String(text ?? '').replace(TOKEN_SCRUB_RE, '[redacted]');
+const DEFAULT_API_URL = 'https://api.weond.com';
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB
+const TOKEN_SCRUB_RE =
+  /(weond_(?:pat|cli|scim)_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+)/gi;
+const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
+
+export const CONTAINER_LEVEL_SPECS = Object.freeze({
+  'level-spark': { cpuLimit: '0.5', memoryLimit: '512m' },
+  basic: { cpuLimit: '0.5', memoryLimit: '512m' },
+  'level-micro': { cpuLimit: '0.5', memoryLimit: '512m' },
+  'level-core': { cpuLimit: '1', memoryLimit: '1024m' },
+  'standard-1': { cpuLimit: '1', memoryLimit: '1024m' },
+  'level-small': { cpuLimit: '1', memoryLimit: '1024m' },
+  'level-pulse': { cpuLimit: '2', memoryLimit: '2048m' },
+  'standard-2': { cpuLimit: '2', memoryLimit: '2048m' },
+  'level-medium': { cpuLimit: '2', memoryLimit: '2048m' },
+  // Legacy aliases retained for backward-compatible client inputs
+  'level-nano': { cpuLimit: '0.5', memoryLimit: '512m' },
+  lite: { cpuLimit: '0.5', memoryLimit: '512m' },
+  'level-surge': { cpuLimit: '2', memoryLimit: '2048m' },
+  'standard-3': { cpuLimit: '2', memoryLimit: '2048m' },
+  'level-large': { cpuLimit: '2', memoryLimit: '2048m' },
+  'level-xl': { cpuLimit: '2', memoryLimit: '2048m' },
+  'level-apex': { cpuLimit: '2', memoryLimit: '2048m' },
+  'standard-4': { cpuLimit: '2', memoryLimit: '2048m' },
+});
+
+function stripUndefined(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function mapInspectionToCfMode(mode, recommendedTarget) {
+  const m = String(mode || '').trim().toLowerCase();
+  const rt = String(recommendedTarget || '').trim().toLowerCase();
+  if (m === 'background_worker' || m === 'background-worker' || m === 'worker_bg' || m === 'background') {
+    return 'background_worker';
+  }
+  if (m === 'service' || m === 'containers' || m === 'container' || rt === 'edge-containers') {
+    return 'containers';
+  }
+  if (m === 'workers' || m === 'worker' || rt === 'edge-functions') {
+    return 'workers';
+  }
+  return 'pages';
+}
+
+export function scrubSecrets(text, extraSecrets = []) {
+  let out = String(text ?? '')
+    .replace(URL_CREDENTIALS_RE, '$1[redacted]:[redacted]@')
+    .replace(TOKEN_SCRUB_RE, '[redacted]');
+  for (const secret of extraSecrets) {
+    if (typeof secret === 'string' && secret.length >= 4) {
+      out = out.split(secret).join('[redacted]');
+    }
+  }
+  return out;
 }
 
 export function normalizeApiBase(rawUrl) {
-  const value = String(rawUrl || DEFAULT_API_URL).trim().replace(/\/+$/, '');
-  const parsed = new URL(value);
+  const raw =
+    rawUrl === undefined || rawUrl === null || String(rawUrl).trim() === ''
+      ? DEFAULT_API_URL
+      : String(rawUrl).trim();
+  if (raw.includes('?') || raw.includes('#')) {
+    throw new Error('WEOND_API_URL must not contain query parameters or fragments.');
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('WEOND_API_URL must be a valid URL.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('WEOND_API_URL must not contain embedded credentials.');
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error('WEOND_API_URL must not contain query parameters or fragments.');
+  }
   const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
     throw new Error('WEOND_API_URL must use https:// (http:// is only allowed for localhost).');
   }
-  return value;
+  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${normalizedPath}`;
+}
+
+async function readBoundedText(res, maxBytes = MAX_RESPONSE_BYTES, controller) {
+  const clHeader = res?.headers?.get?.('content-length');
+  if (clHeader) {
+    const parsedLen = Number.parseInt(clHeader, 10);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      await res.body?.cancel?.().catch(() => undefined);
+      controller?.abort?.();
+      const err = new Error(`Weond API response exceeded ${maxBytes} bytes limit`);
+      err.code = 'RESPONSE_TOO_LARGE';
+      throw err;
+    }
+  }
+
+  if (res?.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const buf = value instanceof Uint8Array ? value : Buffer.from(value);
+        totalBytes += buf.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          controller?.abort?.();
+          const err = new Error(`Weond API response exceeded ${maxBytes} bytes limit`);
+          err.code = 'RESPONSE_TOO_LARGE';
+          throw err;
+        }
+        chunks.push(buf);
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
+  }
+
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    const err = new Error(`Weond API response exceeded ${maxBytes} bytes limit`);
+    err.code = 'RESPONSE_TOO_LARGE';
+    throw err;
+  }
+  return text;
 }
 
 export class WeondClient {
-  constructor({ apiUrl = process.env.WEOND_API_URL || DEFAULT_API_URL, token = process.env.WEOND_API_TOKEN || '', fetchImpl = fetch } = {}) {
+  constructor({
+    apiUrl = process.env.WEOND_API_URL || DEFAULT_API_URL,
+    token = process.env.WEOND_API_TOKEN || process.env.WEOND_TOKEN || '',
+    fetchImpl = fetch,
+    maxResponseBytes = MAX_RESPONSE_BYTES,
+  } = {}) {
     this.apiUrl = normalizeApiBase(apiUrl);
     this.token = String(token || '').trim();
     this.fetch = fetchImpl;
+    this.maxResponseBytes = maxResponseBytes;
+  }
+
+  scrub(text) {
+    const extra = [];
+    if (this.token) {
+      extra.push(this.token);
+      try {
+        const encoded = encodeURIComponent(this.token);
+        if (encoded && encoded !== this.token) {
+          extra.push(encoded);
+        }
+      } catch {
+        // Ignore URI encoding edge cases.
+      }
+    }
+    return scrubSecrets(text, extra);
   }
 
   requireToken() {
@@ -37,42 +182,68 @@ export class WeondClient {
     const token = this.requireToken();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res;
+    let raw;
     try {
-      const res = await this.fetch(`${this.apiUrl}${path}`, {
+      res = await this.fetch(`${this.apiUrl}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.0.0',
+          'User-Agent': 'weond-mcp-server/1.1.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        redirect: 'manual',
         signal: controller.signal,
       });
 
-      const raw = await res.text();
-      let parsed = null;
-      if (raw) {
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          parsed = null;
-        }
+      raw = await readBoundedText(res, this.maxResponseBytes, controller);
+    } catch (err) {
+      if (err?.code === 'RESPONSE_TOO_LARGE') {
+        throw err;
       }
-
-      if (!res.ok) {
-        const msg =
-          parsed?.error?.message ||
-          parsed?.errors?.[0]?.message ||
-          parsed?.message ||
-          res.statusText ||
-          `HTTP ${res.status}`;
-        throw new Error(`Weond API error (${res.status}): ${scrubSecrets(msg)}`);
+      if (err?.name === 'AbortError') {
+        throw new Error(`Weond API request timed out after ${timeoutMs}ms`);
       }
-      return parsed;
+      throw new Error(`Weond API request failed: ${this.scrub(err?.message || String(err))}`);
     } finally {
       clearTimeout(timer);
     }
+
+    let parsed = null;
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        const contentType = String(res.headers?.get?.('content-type') || '')
+          .split(';')[0]
+          .trim();
+        const detail = contentType ? `HTTP ${res.status}, ${contentType}` : `HTTP ${res.status}`;
+        const err = new Error(`Weond API returned a non-JSON response (${detail})`);
+        err.status = res.status;
+        throw err;
+      }
+    }
+
+    if (!res.ok) {
+      const msg =
+        (typeof parsed?.error === 'string' ? parsed.error : parsed?.error?.message) ||
+        parsed?.errors?.[0]?.message ||
+        parsed?.error_description ||
+        parsed?.detail ||
+        parsed?.message ||
+        res.statusText ||
+        `HTTP ${res.status}`;
+      const err = new Error(`Weond API error (${res.status}): ${this.scrub(msg)}`);
+      err.status = res.status;
+      const errCode = parsed?.error?.code || parsed?.errors?.[0]?.extensions?.code;
+      if (errCode) {
+        err.code = errCode;
+      }
+      throw err;
+    }
+    return parsed;
   }
 
   async graphql(query, variables = {}, operationName) {
@@ -80,8 +251,19 @@ export class WeondClient {
       method: 'POST',
       body: { query, variables, ...(operationName ? { operationName } : {}) },
     });
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Weond API returned an invalid response');
+    }
     if (Array.isArray(payload?.errors) && payload.errors.length > 0) {
-      throw new Error(`Weond GraphQL error: ${scrubSecrets(payload.errors[0].message || 'Request failed')}`);
+      const first = payload.errors[0];
+      const err = new Error(`Weond GraphQL error: ${this.scrub(first?.message || 'Request failed')}`);
+      if (first?.extensions?.status) {
+        err.status = first.extensions.status;
+      }
+      if (first?.extensions?.code) {
+        err.code = first.extensions.code;
+      }
+      throw err;
     }
     return payload?.data;
   }
@@ -190,19 +372,593 @@ export class WeondClient {
   }
 
   listPlugins(workspaceId) {
+    assertSafePathId(workspaceId, 'workspaceId');
     const qs = new URLSearchParams({ workspaceId });
     return this.request(`/api/plugins/catalog?${qs.toString()}`);
   }
 
   listPluginResources(provider, workspaceId) {
+    assertSafePathId(provider, 'provider');
+    assertSafePathId(workspaceId, 'workspaceId');
     const qs = new URLSearchParams({ workspaceId });
     return this.request(`/api/plugins/${encodeURIComponent(provider)}/resources?${qs.toString()}`);
   }
 
   bindPlugin(provider, payload) {
+    assertSafePathId(provider, 'provider');
+    if (payload?.workspaceId) {
+      assertSafePathId(payload.workspaceId, 'workspaceId');
+    }
     return this.request(`/api/plugins/${encodeURIComponent(provider)}/bind`, {
       method: 'POST',
       body: payload,
     });
+  }
+
+  unbindPlugin(bindingId) {
+    assertSafePathId(bindingId, 'bindingId');
+    return this.request(`/api/plugin-bindings/${encodeURIComponent(bindingId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  syncPlugin(bindingId) {
+    assertSafePathId(bindingId, 'bindingId');
+    return this.request(`/api/plugin-bindings/${encodeURIComponent(bindingId)}/sync`, {
+      method: 'POST',
+    });
+  }
+
+  async listDomains(workspaceId, projectId) {
+    assertSafePathId(workspaceId, 'workspaceId');
+    if (projectId !== undefined) {
+      assertSafePathId(projectId, 'projectId');
+    }
+    const data = await this.graphql(
+      `query WorkspaceCatalog($workspaceId: UUID!) {
+        catalog(workspaceId: $workspaceId, deploymentLimit: 1) {
+          domains {
+            id projectId hostname environment gitBranch redirectTarget redirectStatus status sslStatus dnsProvider lastError createdAt
+            verification { type name value }
+            cname { name value }
+          }
+        }
+      }`,
+      { workspaceId },
+      'WorkspaceCatalog'
+    );
+    const domains = data?.catalog?.domains ?? [];
+    return projectId ? domains.filter((d) => d.projectId === projectId) : domains;
+  }
+
+  async addDomain(input) {
+    if (input.workspaceId !== undefined) assertSafePathId(input.workspaceId, 'workspaceId');
+    if (input.projectId !== undefined) assertSafePathId(input.projectId, 'projectId');
+    const data = await this.graphql(
+      `mutation AddDomain($workspaceId: UUID, $projectId: UUID, $hostname: String!, $environment: String, $gitBranch: String, $redirectTarget: String, $redirectStatus: Int) {
+        addDomain(workspaceId: $workspaceId, projectId: $projectId, hostname: $hostname, environment: $environment, gitBranch: $gitBranch, redirectTarget: $redirectTarget, redirectStatus: $redirectStatus) {
+          id projectId hostname environment gitBranch redirectTarget redirectStatus status sslStatus dnsProvider lastError createdAt
+          verification { type name value }
+          cname { name value }
+        }
+      }`,
+      stripUndefined({
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        hostname: input.hostname,
+        environment: input.environment,
+        gitBranch: input.gitBranch,
+        redirectTarget: input.redirectTarget,
+        redirectStatus: input.redirectStatus,
+      }),
+      'AddDomain'
+    );
+    return data?.addDomain;
+  }
+
+  async verifyDomain(domainId) {
+    assertSafeDomainId(domainId, 'domainId');
+    const data = await this.graphql(
+      `mutation VerifyDomain($id: UUID!) {
+        verifyDomain(id: $id) {
+          id projectId hostname environment gitBranch redirectTarget redirectStatus status sslStatus dnsProvider lastError createdAt
+          verification { type name value }
+          cname { name value }
+        }
+      }`,
+      { id: domainId },
+      'VerifyDomain'
+    );
+    return data?.verifyDomain;
+  }
+
+  async updateDomain(domainId, input) {
+    assertSafeDomainId(domainId, 'domainId');
+    if (input.workspaceId !== undefined) assertSafePathId(input.workspaceId, 'workspaceId');
+    if (input.projectId !== undefined) assertSafePathId(input.projectId, 'projectId');
+    const data = await this.graphql(
+      `mutation UpdateDomain($id: UUID!, $workspaceId: UUID, $projectId: UUID, $environment: String, $gitBranch: String, $redirectTarget: String, $redirectStatus: Int) {
+        updateDomain(id: $id, workspaceId: $workspaceId, projectId: $projectId, environment: $environment, gitBranch: $gitBranch, redirectTarget: $redirectTarget, redirectStatus: $redirectStatus) {
+          id projectId hostname environment gitBranch redirectTarget redirectStatus status sslStatus dnsProvider lastError createdAt
+          verification { type name value }
+          cname { name value }
+        }
+      }`,
+      stripUndefined({
+        id: domainId,
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        environment: input.environment,
+        gitBranch: input.gitBranch,
+        redirectTarget: input.redirectTarget,
+        redirectStatus: input.redirectStatus,
+      }),
+      'UpdateDomain'
+    );
+    return data?.updateDomain;
+  }
+
+  async deleteDomain(domainId) {
+    assertSafeDomainId(domainId, 'domainId');
+    const data = await this.graphql(
+      `mutation DeleteDomain($id: UUID!) {
+        deleteDomain(id: $id) { deleted }
+      }`,
+      { id: domainId },
+      'DeleteDomain'
+    );
+    return data?.deleteDomain;
+  }
+
+  async listCronJobs(projectId) {
+    assertSafePathId(projectId, 'projectId');
+    const data = await this.graphql(
+      `query CronJobs($projectId: UUID!) {
+        cronJobs(projectId: $projectId) {
+          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+        }
+      }`,
+      { projectId },
+      'CronJobs'
+    );
+    return data?.cronJobs ?? [];
+  }
+
+  async createCronJob(input) {
+    assertSafePathId(input.projectId, 'projectId');
+    const data = await this.graphql(
+      `mutation CreateCronJob($input: CreateCronJobInput!) {
+        createCronJob(input: $input) {
+          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+        }
+      }`,
+      {
+        input: stripUndefined({
+          projectId: input.projectId,
+          name: input.name,
+          schedule: input.schedule,
+          path: input.path,
+          httpMethod: input.httpMethod,
+          maxRetries: input.maxRetries,
+          secret: input.secret,
+          generateSecret: input.generateSecret,
+        }),
+      },
+      'CreateCronJob'
+    );
+    return data?.createCronJob;
+  }
+
+  async updateCronJob(cronId, input) {
+    assertSafePathId(cronId, 'cronId');
+    const data = await this.graphql(
+      `mutation UpdateCronJob($id: UUID!, $input: UpdateCronJobInput!) {
+        updateCronJob(id: $id, input: $input) {
+          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+        }
+      }`,
+      {
+        id: cronId,
+        input: stripUndefined({
+          name: input.name,
+          schedule: input.schedule,
+          path: input.path,
+          httpMethod: input.httpMethod,
+          maxRetries: input.maxRetries,
+          secret: input.secret,
+          regenerateSecret: input.regenerateSecret,
+        }),
+      },
+      'UpdateCronJob'
+    );
+    return data?.updateCronJob;
+  }
+
+  async toggleCronJob(cronId, enabled) {
+    assertSafePathId(cronId, 'cronId');
+    const data = await this.graphql(
+      `mutation ToggleCronJob($id: UUID!, $enabled: Boolean!) {
+        toggleCronJob(id: $id, enabled: $enabled) { status }
+      }`,
+      { id: cronId, enabled },
+      'ToggleCronJob'
+    );
+    return data?.toggleCronJob;
+  }
+
+  async deleteCronJob(cronId) {
+    assertSafePathId(cronId, 'cronId');
+    const data = await this.graphql(
+      `mutation DeleteCronJob($id: UUID!) {
+        deleteCronJob(id: $id) { deleted }
+      }`,
+      { id: cronId },
+      'DeleteCronJob'
+    );
+    return data?.deleteCronJob;
+  }
+
+  async runCronJobNow(cronId) {
+    assertSafePathId(cronId, 'cronId');
+    const data = await this.graphql(
+      `mutation RunCronJobNow($id: UUID!) {
+        runCronJobNow(id: $id) {
+          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+        }
+      }`,
+      { id: cronId },
+      'RunCronJobNow'
+    );
+    return data?.runCronJobNow;
+  }
+
+  getRuntimeLogs(deploymentId, { limit, since } = {}) {
+    assertSafePathId(deploymentId, 'deploymentId');
+    const qs = new URLSearchParams();
+    if (limit !== undefined) {
+      if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500) {
+        throw new ToolValidationError('limit must be an integer between 1 and 500.');
+      }
+      qs.set('limit', String(limit));
+    }
+    if (since !== undefined) {
+      if (typeof since !== 'string' || Number.isNaN(Date.parse(since))) {
+        throw new ToolValidationError('since must be a valid RFC3339/ISO-8601 timestamp.');
+      }
+      qs.set('since', since);
+    }
+    const query = qs.toString();
+    return this.request(`/req/deployments/${encodeURIComponent(deploymentId)}/logs/runtime${query ? `?${query}` : ''}`);
+  }
+
+  async updateProjectSettings(projectId, settings = {}) {
+    assertSafePathId(projectId, 'projectId');
+    const input = stripUndefined({
+      containerLevel: settings.containerLevel,
+      port: settings.port,
+      healthcheckPath: settings.healthcheckPath,
+      releaseCommand: settings.releaseCommand,
+      regionPolicy: settings.regionPolicy,
+      cfMode: settings.cfMode,
+      cpuLimit: settings.cpuLimit,
+      memoryLimit: settings.memoryLimit,
+      productionBranch: settings.productionBranch,
+      rootDir: settings.rootDir,
+      installCommand: settings.installCommand,
+      buildCommand: settings.buildCommand,
+      startCommand: settings.startCommand,
+      outputDir: settings.outputDir,
+      basePath: settings.basePath,
+      previewEnabled: settings.previewEnabled,
+      ignoredPaths: settings.ignoredPaths,
+    });
+
+    if (input.containerLevel) {
+      const spec = CONTAINER_LEVEL_SPECS[input.containerLevel];
+      if (spec) {
+        if (input.cpuLimit === undefined) input.cpuLimit = spec.cpuLimit;
+        if (input.memoryLimit === undefined) input.memoryLimit = spec.memoryLimit;
+      }
+    }
+
+    const data = await this.graphql(
+      `mutation UpdateProject($id: UUID!, $input: PatchProjectInput!) {
+        updateProject(id: $id, input: $input) { id }
+      }`,
+      { id: projectId, input },
+      'UpdateProject'
+    );
+    return data?.updateProject;
+  }
+
+  async inspectRepo({ provider = 'github', repoFullName, branch, rootDir }) {
+    const input = stripUndefined({
+      provider,
+      repoFullName,
+      branch: branch?.trim() || undefined,
+      rootDir: rootDir && rootDir.trim() !== '.' ? rootDir.trim() : undefined,
+    });
+    const data = await this.graphql(
+      `query InspectRepo($input: InspectRepoInput!) {
+        inspectRepo(input: $input) {
+          repoFullName defaultBranch resolvedBranch
+          framework runtime recommendedTarget mode
+          installCommand buildCommand startCommand outputDir
+          port basePath hasDockerfile hasApiDir confidence notes
+        }
+      }`,
+      { input },
+      'InspectRepo'
+    );
+    return data?.inspectRepo;
+  }
+
+  async createProject(input = {}) {
+    if (input.workspaceId !== undefined) {
+      assertSafePathId(input.workspaceId, 'workspaceId');
+    }
+    const [repoOwner = '', repoName = ''] = String(input.repoFullName || '').trim().split('/');
+    if (!repoOwner || !repoName) {
+      throw new ToolValidationError('repoFullName must be in "owner/repo" format.');
+    }
+
+    const needsInspection =
+      input.installCommand === undefined ||
+      input.buildCommand === undefined ||
+      input.startCommand === undefined;
+
+    let inspection = null;
+    if (needsInspection) {
+      inspection = await this.inspectRepo({
+        provider: 'github',
+        repoFullName: `${repoOwner}/${repoName}`,
+        branch: input.branch,
+        rootDir: input.rootDir,
+      });
+    }
+
+    const branch =
+      input.branch?.trim() ||
+      inspection?.resolvedBranch?.trim() ||
+      inspection?.defaultBranch?.trim() ||
+      'main';
+    const framework = input.framework?.trim() || inspection?.framework?.trim() || 'Auto';
+    const cfMode =
+      input.cfMode ||
+      (inspection ? mapInspectionToCfMode(inspection.mode, inspection.recommendedTarget) : 'pages');
+    const rootDir = (input.rootDir ?? '.').trim().replace(/^\.\//, '') || '.';
+    const installCommand = (input.installCommand ?? inspection?.installCommand ?? '').trim();
+    const buildCommand = (input.buildCommand ?? inspection?.buildCommand ?? '').trim();
+    const rawStart = (input.startCommand ?? inspection?.startCommand ?? '').trim();
+    const startCommand = rawStart === '—' ? '' : rawStart;
+    const outputDir = (input.outputDir ?? inspection?.outputDir ?? 'dist').trim() || 'dist';
+    const port =
+      input.port !== undefined
+        ? input.port
+        : cfMode === 'background_worker'
+          ? 0
+          : inspection?.port ?? undefined;
+    const basePath = input.basePath ?? inspection?.basePath ?? '';
+
+    const payload = stripUndefined({
+      gitProvider: 'github',
+      workspaceId: input.workspaceId,
+      projectName: input.name?.trim() || repoName,
+      repoOwner,
+      repoName,
+      branch,
+      framework,
+      cfMode,
+      regionPolicy: input.regionPolicy,
+      containerLevel: input.containerLevel,
+      rootDir,
+      installCommand,
+      buildCommand,
+      startCommand,
+      releaseCommand: input.releaseCommand?.trim(),
+      outputDir,
+      port: port === null ? undefined : port,
+      basePath,
+      envVars: input.envVars ?? {},
+    });
+
+    return this.request('/api/projects/deploy', {
+      method: 'POST',
+      body: payload,
+      timeoutMs: 45000,
+    });
+  }
+
+  async deleteProject(projectId) {
+    assertSafePathId(projectId, 'projectId');
+    const data = await this.graphql(
+      `mutation DeleteProject($id: UUID!) {
+        deleteProject(id: $id) { deleted }
+      }`,
+      { id: projectId },
+      'DeleteProject'
+    );
+    return data?.deleteProject;
+  }
+
+  async cancelDeployment(deploymentId) {
+    assertSafePathId(deploymentId, 'deploymentId');
+    const data = await this.graphql(
+      `mutation StopDeployment($id: UUID!) {
+        stopDeployment(id: $id) { id status }
+      }`,
+      { id: deploymentId },
+      'StopDeployment'
+    );
+    return data?.stopDeployment;
+  }
+
+  async getUsage(workspaceId) {
+    assertSafePathId(workspaceId, 'workspaceId');
+    const qs = new URLSearchParams({ workspaceId }).toString();
+
+    const fetchOptionalBilling = async (path) => {
+      try {
+        return await this.request(path);
+      } catch (err) {
+        if (err?.status === 503) {
+          return null;
+        }
+        throw err;
+      }
+    };
+
+    const [subscription, credits, usageData] = await Promise.all([
+      fetchOptionalBilling(`/api/payouts/subscription?${qs}`),
+      fetchOptionalBilling(`/api/payouts/credits?${qs}`),
+      this.graphql(
+        `query WorkspaceUsage($workspaceId: UUID!) {
+          usage(workspaceId: $workspaceId) {
+            workspaceId plan billingCycle periodStart
+            bandwidthBytes bandwidthLimitBytes
+            buildMinutes buildMinutesLimit
+            requestsCount requestsLimit
+            storageBytes storageLimitBytes
+            projectsCount projectsLimit
+            domainsCount domainsLimit
+            seatsUsed seatsLimit
+            totalDeployments readyDeployments buildingDeployments failedDeployments
+            containerRamGibHours containerRamLimitGibHours
+            containerCpuVcpuHours containerCpuLimitVcpuHours
+            containerEgressGb containerEgressLimitGb
+          }
+        }`,
+        { workspaceId },
+        'WorkspaceUsage'
+      ),
+    ]);
+
+    return {
+      workspaceId,
+      subscription,
+      credits,
+      usage: usageData?.usage ?? null,
+    };
+  }
+
+  async getProjectAnalytics(projectId, window = '24h') {
+    assertSafePathId(projectId, 'projectId');
+    const safeWindow = ['24h', '7d', '30d'].includes(window) ? window : '24h';
+    const [analyticsData, uptimeData] = await Promise.all([
+      this.graphql(
+        `query ProjectAnalytics($projectId: UUID!, $range: String) {
+          projectAnalytics(projectId: $projectId, range: $range) {
+            projectId workspaceId range requestsCount totalRequests bandwidthBytes
+            totalDeployments readyDeployments failedDeployments avgBuildDurationMs
+            errorRatePercent avgLatencyMs p95LatencyMs
+            series { timestamp requests bandwidthBytes errors avgLatencyMs }
+          }
+        }`,
+        { projectId, range: safeWindow },
+        'ProjectAnalytics'
+      ),
+      this.graphql(
+        `query ProjectUptime($projectId: UUID!) {
+          projectUptime(projectId: $projectId) {
+            projectId workspaceId status uptimePercent avgLatencyMs checks
+            healthcheckPath primaryHost lastCheckedAt
+            days { date status uptimePercent avgLatencyMs checks }
+          }
+        }`,
+        { projectId },
+        'ProjectUptime'
+      ),
+    ]);
+
+    return {
+      projectId,
+      window: safeWindow,
+      analytics: analyticsData?.projectAnalytics ?? null,
+      uptime: uptimeData?.projectUptime ?? null,
+    };
+  }
+
+  listEnvGroups(workspaceId) {
+    assertSafePathId(workspaceId, 'workspaceId');
+    const qs = new URLSearchParams({ workspaceId });
+    return this.request(`/api/env-groups?${qs.toString()}`);
+  }
+
+  createEnvGroup({ workspaceId, name, description = '', projectIds, variables }) {
+    assertSafePathId(workspaceId, 'workspaceId');
+    if (Array.isArray(projectIds)) {
+      for (let i = 0; i < projectIds.length; i += 1) {
+        assertSafePathId(projectIds[i], `projectIds[${i}]`);
+      }
+    }
+    return this.request('/api/env-groups', {
+      method: 'POST',
+      body: stripUndefined({
+        workspaceId,
+        name,
+        description,
+        projectIds,
+        variables,
+      }),
+    });
+  }
+
+  setEnvGroupVar(groupId, { key, value, environments = ['production', 'preview', 'development'] }) {
+    assertSafePathId(groupId, 'groupId');
+    return this.request(`/api/env-groups/${encodeURIComponent(groupId)}/vars`, {
+      method: 'POST',
+      body: { key, value, environments },
+    });
+  }
+
+  deleteEnvGroupVar(groupId, key) {
+    assertSafePathId(groupId, 'groupId');
+    if (typeof key !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) {
+      throw new ToolValidationError('key must be a valid environment variable identifier.');
+    }
+    return this.request(
+      `/api/env-groups/${encodeURIComponent(groupId)}/vars/${encodeURIComponent(key)}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  linkEnvGroup({ groupId, projectId, projectIds, action = 'link', mode = 'add' }) {
+    assertSafePathId(groupId, 'groupId');
+    const merged = [];
+    if (projectId !== undefined) {
+      assertSafePathId(projectId, 'projectId');
+      merged.push(projectId);
+    }
+    if (Array.isArray(projectIds)) {
+      for (let i = 0; i < projectIds.length; i += 1) {
+        assertSafePathId(projectIds[i], `projectIds[${i}]`);
+        if (!merged.includes(projectIds[i])) {
+          merged.push(projectIds[i]);
+        }
+      }
+    }
+
+    if (action === 'unlink') {
+      if (merged.length !== 1) {
+        throw new ToolValidationError('Exactly one projectId is required when action is "unlink".');
+      }
+      return this.request(
+        `/api/env-groups/${encodeURIComponent(groupId)}/projects/${encodeURIComponent(merged[0])}`,
+        { method: 'DELETE' }
+      );
+    }
+
+    return this.request(`/api/env-groups/${encodeURIComponent(groupId)}/projects`, {
+      method: 'POST',
+      body: {
+        projectIds: merged,
+        mode: mode === 'set' ? 'set' : 'add',
+      },
+    });
+  }
+
+  listTemplates({ refresh = false } = {}) {
+    const suffix = refresh ? '?refresh=1' : '';
+    return this.request(`/api/templates${suffix}`);
   }
 }

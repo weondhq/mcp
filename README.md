@@ -1,67 +1,65 @@
-# @weond/mcp-server
+# Official Weond MCP Server (`@weond/mcp-server`)
 
-This is the MCP server for [Weond](https://weond.com). Plug it into Claude, Cursor, Windsurf or any other MCP client and you can ask your assistant to look at your projects, read build logs, ship a deploy or roll one back, without leaving the chat.
+Model Context Protocol (MCP) server for managing **Weond** workspaces, projects, deployments, build & runtime logs, usage & traffic analytics, encrypted environment variables, shared env groups, custom domains, scheduled cron jobs, starter templates, project settings, and workspace plugins directly from AI coding assistants (Antigravity, Cursor, Claude Code, Claude Desktop, Windsurf).
 
-Full guide: https://docs.weond.com/mcp
+## Prerequisites
 
-## Setup
+1. Node.js 20+
+2. A Weond Personal Access Token (`weond_pat_...`) created in **Workspace Settings → Access Tokens**.
 
-You need Node 20 or newer and a personal access token. Create one in Weond under Workspace Settings, Access Tokens.
-
-Add this to your client's MCP config (Claude Desktop, Cursor and Windsurf all use the same shape):
+## Configuration
 
 ```json
 {
   "mcpServers": {
     "weond": {
-      "command": "npx",
-      "args": ["-y", "@weond/mcp-server"],
+      "command": "node",
+      "args": ["/path/to/weond/tools/mcp/bin/weond-mcp.mjs"],
       "env": {
-        "WEOND_API_TOKEN": "your-token-here"
+        "WEOND_API_TOKEN": "weond_pat_your_token_here",
+        "WEOND_API_URL": "https://api.weond.com"
       }
     }
   }
 }
 ```
 
-Claude Code users can do it in one line:
+## Available Tools (29)
 
-```bash
-claude mcp add weond --env WEOND_API_TOKEN=your-token-here -- npx -y @weond/mcp-server
-```
-
-`WEOND_API_URL` defaults to `https://api.weond.com`. Only override it if you run your own instance. Plain `http://` is accepted for localhost only.
-
-## What it can do
-
-| Tool | What it does |
+| Tool | Description |
 | --- | --- |
-| `weond_whoami` | Checks which account your token belongs to |
-| `weond_list_workspaces` | Lists the workspaces you can reach |
-| `weond_list_projects` | Projects in a workspace with recent deploys, env keys and domains |
-| `weond_get_deployment_logs` | Build and runtime logs for a deployment |
-| `weond_queue_deployment` | Starts a new deploy for a project and branch |
-| `weond_redeploy` | Redeploys an existing deployment |
-| `weond_rollback_deployment` | Rolls back to an earlier deployment |
-| `weond_set_env_var` | Sets an encrypted env var for the environments you pick |
-| `weond_delete_env_var` | Removes an env var |
-| `weond_list_plugins` | Plugins connected to the workspace and where they are bound |
-| `weond_bind_plugin` | Links a connected plugin (Supabase, Upstash Redis, Resend, Sentry) to projects |
+| `weond_whoami` | Verify the authenticated Weond user for `WEOND_API_TOKEN` (or `WEOND_TOKEN`). |
+| `weond_list_workspaces` | List accessible Weond workspaces. |
+| `weond_list_projects` | List projects, recent deployments, env keys, and domains in a workspace. |
+| `weond_create_project` | Create a new project from a GitHub repository (`owner/repo`), auto-inspecting build/runtime settings via `InspectRepo` when omitted, and trigger its first deployment. |
+| `weond_delete_project` | Permanently delete a Weond project and clean up its routes and deployments. |
+| `weond_get_deployment_logs` | Read build and deployment logs for a deployment. |
+| `weond_get_runtime_logs` | Fetch live runtime logs for a deployment with optional `limit` and `since` timestamp. |
+| `weond_queue_deployment` | Trigger a new deployment on a project/branch. |
+| `weond_cancel_deployment` | Cancel an active queued or building deployment. |
+| `weond_redeploy` | Redeploy an existing deployment. |
+| `weond_rollback_deployment` | Perform an instant zero-downtime rollback. |
+| `weond_get_usage` | Fetch workspace subscription plan, prepaid credit balance, quotas, and cycle resource metering. |
+| `weond_get_project_analytics` | Fetch traffic analytics, latency percentiles, error rate, and 90-day uptime history for a project. |
+| `weond_set_env_var` | Set an encrypted environment variable across selected environments. |
+| `weond_delete_env_var` | Delete an environment variable key from selected environments. |
+| `weond_list_env_groups` | List shared workspace environment variable groups, variable keys, and linked project IDs. |
+| `weond_create_env_group` | Create a new shared workspace environment variable group with optional initial variables and linked projects. |
+| `weond_set_env_group_var` | Create or update an encrypted environment variable in a shared environment group. |
+| `weond_delete_env_group_var` | Delete an environment variable key from a shared environment group. |
+| `weond_link_env_group` | Link or unlink one or more projects to a shared workspace environment variable group. |
+| `weond_manage_domains` | List, add, verify, update, or delete custom domains and redirects (`307`/`308`). |
+| `weond_manage_crons` | List, create, update, toggle, delete, or trigger scheduled 5-field UTC cron jobs. |
+| `weond_update_project_settings` | Update project container level, port, healthcheck path, release command, region policy, execution mode, and build settings. |
+| `weond_list_plugins` | List workspace plugins (Supabase, Upstash Redis, Resend, Sentry), active connections, and project bindings. |
+| `weond_list_plugin_resources` | List available external resources for a connected workspace plugin provider. |
+| `weond_bind_plugin` | Link a connected plugin resource (Supabase, Upstash Redis, Resend, Sentry) to one or more projects. |
+| `weond_unbind_plugin` | Remove an existing plugin binding and its managed environment variables. |
+| `weond_sync_plugin` | Re-sync credentials and managed environment variables for an existing plugin binding. |
+| `weond_list_templates` | List official Weond starter templates with framework, build commands, and recommended plugins. |
 
-## A few notes on safety
-
-- The token only ever goes to the Weond API. Secret values are masked in tool output.
-- Use a token scoped to one workspace if you can, and revoke it from Settings when you are done with it.
-- Env vars are write-only by design. The server can set and delete them, not read them back.
-
-## Development
+## Test
 
 ```bash
-git clone https://github.com/weondhq/mcp.git
-cd mcp
-npm test
+cd tools/mcp && npm test
 ```
-
-## License
-
-MIT
