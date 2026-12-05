@@ -529,7 +529,7 @@ export class WeondClient {
     const data = await this.graphql(
       `mutation CreateCronJob($input: CreateCronJobInput!) {
         createCronJob(input: $input) {
-          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       {
@@ -554,7 +554,7 @@ export class WeondClient {
     const data = await this.graphql(
       `mutation UpdateCronJob($id: UUID!, $input: UpdateCronJobInput!) {
         updateCronJob(id: $id, input: $input) {
-          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       {
