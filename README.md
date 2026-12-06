@@ -5,24 +5,22 @@ Model Context Protocol (MCP) server for managing **Weond** workspaces, projects,
 ## Prerequisites
 
 1. Node.js 20+
-2. A Weond Personal Access Token (`weond_pat_...`) created in **Workspace Settings → Access Tokens**.
+2. *(Optional, only when running account actions)* Sign in once with `weonc connect` in your terminal. You do **not** need to paste any API token into your IDE config.
 
-## Configuration
+## Configuration (Cursor, Claude, Windsurf, Antigravity)
 
 ```json
 {
   "mcpServers": {
     "weond": {
       "command": "node",
-      "args": ["/path/to/weond/tools/mcp/bin/weond-mcp.mjs"],
-      "env": {
-        "WEOND_API_TOKEN": "weond_pat_your_token_here",
-        "WEOND_API_URL": "https://api.weond.com"
-      }
+      "args": ["/path/to/weond/tools/mcp/bin/weond-mcp.mjs"]
     }
   }
 }
 ```
+
+When you invoke an account-scoped tool (projects, deployments, Gates, environment variables, domains), `@weond/mcp-server` automatically uses your active `weonc connect` session without needing a manual token or IDE restart. If you have not signed in yet, it prompts you to run `weonc connect`.
 
 ## Available Tools (32)
 

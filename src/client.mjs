@@ -1,7 +1,47 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ToolValidationError, assertSafeDomainId, assertSafePathId } from './validate.mjs';
 
 const DEFAULT_API_URL = 'https://api.weond.com';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB
+const MAX_CLI_TOKEN_FILE_BYTES = 16 * 1024; // 16 KiB
+
+export function resolveWeoncTokenPath({
+  platform = process.platform,
+  env = process.env,
+  homeDir = os.homedir(),
+} = {}) {
+  let configBase;
+  if (platform === 'darwin') {
+    configBase = path.join(homeDir, 'Library', 'Application Support');
+  } else if (platform === 'win32') {
+    configBase = env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
+  } else {
+    configBase = env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
+  }
+  return path.join(configBase, 'weonc', 'token.json');
+}
+
+export function loadWeoncStoredToken(tokenPath = resolveWeoncTokenPath()) {
+  if (!tokenPath) {
+    return '';
+  }
+  try {
+    const st = fs.lstatSync(tokenPath);
+    if (!st.isFile() || st.isSymbolicLink() || st.size <= 0 || st.size > MAX_CLI_TOKEN_FILE_BYTES) {
+      return '';
+    }
+    const raw = fs.readFileSync(tokenPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.access_token === 'string') {
+      return parsed.access_token.trim();
+    }
+  } catch {
+    // Missing or unreadable CLI token file simply means not signed in via `weonc connect`.
+  }
+  return '';
+}
 const TOKEN_SCRUB_RE =
   /(weond_(?:pat|cli|scim)_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[opsu]_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+)/gi;
 const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
@@ -141,41 +181,67 @@ async function readBoundedText(res, maxBytes = MAX_RESPONSE_BYTES, controller) {
 }
 
 export class WeondClient {
-  constructor({
-    apiUrl = process.env.WEOND_API_URL || DEFAULT_API_URL,
-    token = process.env.WEOND_API_TOKEN || process.env.WEOND_TOKEN || '',
-    fetchImpl = fetch,
-    maxResponseBytes = MAX_RESPONSE_BYTES,
-  } = {}) {
+  constructor(options = {}) {
+    const {
+      apiUrl = process.env.WEOND_API_URL || DEFAULT_API_URL,
+      token,
+      cliTokenPath,
+      useCliSession,
+      fetchImpl = fetch,
+      maxResponseBytes = MAX_RESPONSE_BYTES,
+    } = options;
     this.apiUrl = normalizeApiBase(apiUrl);
-    this.token = String(token || '').trim();
+    const hasExplicitToken = Object.hasOwn(options, 'token') && token !== undefined;
+    const envToken = String(process.env.WEOND_API_TOKEN || process.env.WEOND_TOKEN || '').trim();
+    this.token = hasExplicitToken ? String(token || '').trim() : envToken;
+    this.cliTokenPath = cliTokenPath;
+    this.useCliSession =
+      useCliSession !== undefined ? Boolean(useCliSession) : !hasExplicitToken && !this.token;
+    this.lastLoadedCliToken = '';
     this.fetch = fetchImpl;
     this.maxResponseBytes = maxResponseBytes;
   }
 
   scrub(text) {
     const extra = [];
-    if (this.token) {
-      extra.push(this.token);
-      try {
-        const encoded = encodeURIComponent(this.token);
-        if (encoded && encoded !== this.token) {
-          extra.push(encoded);
+    for (const candidate of [this.token, this.lastLoadedCliToken]) {
+      if (candidate) {
+        extra.push(candidate);
+        try {
+          const encoded = encodeURIComponent(candidate);
+          if (encoded && encoded !== candidate) {
+            extra.push(encoded);
+          }
+        } catch {
+          // Ignore URI encoding edge cases.
         }
-      } catch {
-        // Ignore URI encoding edge cases.
       }
     }
     return scrubSecrets(text, extra);
   }
 
+  resolveAuthToken() {
+    if (this.token) {
+      return this.token;
+    }
+    if (this.useCliSession) {
+      const cliTok = loadWeoncStoredToken(this.cliTokenPath || resolveWeoncTokenPath());
+      if (cliTok) {
+        this.lastLoadedCliToken = cliTok;
+        return cliTok;
+      }
+    }
+    return '';
+  }
+
   requireToken() {
-    if (!this.token) {
+    const resolved = this.resolveAuthToken();
+    if (!resolved) {
       throw new Error(
-        'WEOND_API_TOKEN is not set. Create a Personal Access Token in Weond Settings → Access Tokens and pass it via WEOND_API_TOKEN.'
+        "Not signed in to Weond. Run 'weonc connect' in your terminal to sign in with your Weond account (no manual token required)."
       );
     }
-    return this.token;
+    return resolved;
   }
 
   async request(path, { method = 'GET', body, timeoutMs = 20000 } = {}) {
@@ -190,7 +256,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.3.0',
+          'User-Agent': 'weond-mcp-server/1.4.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
