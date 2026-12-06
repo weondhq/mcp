@@ -503,6 +503,19 @@ export function validateToolArguments(tool, rawArgs) {
       }
       break;
     }
+
+    case 'weond_list_gates':
+    case 'weond_get_gate_usage': {
+      if (args.workspaceId !== undefined) {
+        assertSafePathId(args.workspaceId, 'arguments.workspaceId');
+      }
+      break;
+    }
+
+    case 'weond_close_gate': {
+      assertSafePathId(args.gateId, 'arguments.gateId');
+      break;
+    }
   }
 
   return args;

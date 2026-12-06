@@ -3,7 +3,7 @@ import { ToolValidationError, assertSafeDomainId, assertSafePathId } from './val
 const DEFAULT_API_URL = 'https://api.weond.com';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB
 const TOKEN_SCRUB_RE =
-  /(weond_(?:pat|cli|scim)_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+)/gi;
+  /(weond_(?:pat|cli|scim)_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[opsu]_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+)/gi;
 const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
 
 export const CONTAINER_LEVEL_SPECS = Object.freeze({
@@ -190,7 +190,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.1.0',
+          'User-Agent': 'weond-mcp-server/1.3.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -299,7 +299,19 @@ export class WeondClient {
       { workspaceId },
       'WorkspaceCatalog'
     );
-    return data?.catalog ?? { projects: [], domains: [] };
+    const catalog = data?.catalog ?? { projects: [], domains: [] };
+    if (Array.isArray(catalog.projects)) {
+      catalog.projects = catalog.projects.map((p) => ({
+        ...p,
+        deployments: Array.isArray(p.deployments)
+          ? p.deployments.map((d) => ({
+              ...d,
+              error: typeof d.error === 'string' ? this.scrub(d.error) : d.error,
+            }))
+          : p.deployments,
+      }));
+    }
+    return catalog;
   }
 
   async getDeploymentLogs(deploymentId, limit = 200) {
@@ -313,7 +325,12 @@ export class WeondClient {
       { deploymentId, limit: safeLimit },
       'DeploymentLogs'
     );
-    return data?.deploymentLogs?.logs ?? [];
+    const logs = data?.deploymentLogs?.logs ?? [];
+    return logs.map((entry) =>
+      entry && typeof entry.message === 'string'
+        ? { ...entry, message: this.scrub(entry.message) }
+        : entry
+    );
   }
 
   async queueDeployment(projectId, branch) {
@@ -612,7 +629,7 @@ export class WeondClient {
     return data?.runCronJobNow;
   }
 
-  getRuntimeLogs(deploymentId, { limit, since } = {}) {
+  async getRuntimeLogs(deploymentId, { limit, since } = {}) {
     assertSafePathId(deploymentId, 'deploymentId');
     const qs = new URLSearchParams();
     if (limit !== undefined) {
@@ -628,7 +645,28 @@ export class WeondClient {
       qs.set('since', since);
     }
     const query = qs.toString();
-    return this.request(`/req/deployments/${encodeURIComponent(deploymentId)}/logs/runtime${query ? `?${query}` : ''}`);
+    const res = await this.request(
+      `/req/deployments/${encodeURIComponent(deploymentId)}/logs/runtime${query ? `?${query}` : ''}`
+    );
+    const scrubEntry = (entry) => {
+      if (!entry || typeof entry !== 'object') return entry;
+      const copy = { ...entry };
+      if (typeof copy.message === 'string') copy.message = this.scrub(copy.message);
+      if (typeof copy.line === 'string') copy.line = this.scrub(copy.line);
+      return copy;
+    };
+    if (res && typeof res === 'object') {
+      if (Array.isArray(res.logs)) {
+        return { ...res, logs: res.logs.map(scrubEntry) };
+      }
+      if (Array.isArray(res.entries)) {
+        return { ...res, entries: res.entries.map(scrubEntry) };
+      }
+      if (res.data && Array.isArray(res.data.logs)) {
+        return { ...res, data: { ...res.data, logs: res.data.logs.map(scrubEntry) } };
+      }
+    }
+    return res;
   }
 
   async updateProjectSettings(projectId, settings = {}) {
@@ -960,5 +998,30 @@ export class WeondClient {
   listTemplates({ refresh = false } = {}) {
     const suffix = refresh ? '?refresh=1' : '';
     return this.request(`/api/templates${suffix}`);
+  }
+
+  listGates({ workspaceId } = {}) {
+    if (workspaceId !== undefined && workspaceId !== '') {
+      assertSafePathId(workspaceId, 'workspaceId');
+      const qs = new URLSearchParams({ workspaceId });
+      return this.request(`/api/gates?${qs.toString()}`);
+    }
+    return this.request('/api/gates');
+  }
+
+  async getGateUsage({ workspaceId } = {}) {
+    const data = await this.listGates({ workspaceId });
+    const gates = Array.isArray(data?.gates) ? data.gates : [];
+    return {
+      usage: data?.usage ?? null,
+      activeGates: gates.filter((g) => g?.status === 'active'),
+    };
+  }
+
+  closeGate(gateId) {
+    assertSafePathId(gateId, 'gateId');
+    return this.request(`/api/gates/${encodeURIComponent(gateId)}`, {
+      method: 'DELETE',
+    });
   }
 }

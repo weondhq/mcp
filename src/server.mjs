@@ -3,7 +3,7 @@ import { ToolValidationError, isPlainObject, validateToolArguments } from './val
 
 export const SERVER_INFO = {
   name: '@weond/mcp-server',
-  version: '1.1.0',
+  version: '1.3.0',
 };
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
@@ -357,7 +357,7 @@ export const TOOLS = [
         port: { type: ['integer', 'null'], minimum: 0, maximum: 65535, description: 'Listening port (1..65535, 0 for background_worker, or null to clear).' },
         healthcheckPath: { type: ['string', 'null'], minLength: 1, maxLength: 160, description: 'HTTP healthcheck path starting with "/".' },
         releaseCommand: { type: ['string', 'null'], maxLength: 512, description: 'Pre-deploy release command.' },
-        regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Region policy (eu — hosted in EU Helsinki).' },
+        regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Region policy on the Weond Global Edge Network (global, eu, us).' },
         cfMode: { type: 'string', enum: CF_MODES, description: 'Execution mode (pages for static sites; containers or background_worker for isolated Docker + gVisor containers on Pro+).' },
         cpuLimit: { type: 'string', minLength: 1, maxLength: 16, description: 'Explicit container vCPU limit.' },
         memoryLimit: { type: 'string', minLength: 1, maxLength: 16, description: 'Explicit container memory limit (e.g. 256m, 4g).' },
@@ -394,7 +394,7 @@ export const TOOLS = [
         rootDir: { type: 'string', maxLength: 160, description: 'Optional repository root directory for monorepos (defaults to ".").' },
         framework: { type: 'string', minLength: 1, maxLength: 64, description: 'Optional framework override.' },
         cfMode: { type: 'string', enum: CF_MODES, description: 'Optional execution mode (pages for static sites; containers or background_worker for isolated Docker + gVisor containers on Pro+).' },
-        regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Optional region policy (eu — hosted in EU Helsinki).' },
+        regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Optional region policy on the Weond Global Edge Network (global, eu, us).' },
         containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Optional Isolated Container compute level (Pro: level-spark, Team: level-core, Scale: level-pulse; Pro+ only).' },
         installCommand: { type: 'string', maxLength: 512, description: 'Optional install command override.' },
         buildCommand: { type: 'string', maxLength: 512, description: 'Optional build command override.' },
@@ -578,6 +578,57 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'weond_list_gates',
+    description:
+      'List your active and recent temporary Weond Gate preview URLs along with monthly quota usage (max 20 gates/month, hard 3-hour lifetime).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          description: 'Optional workspace ID or slug to compute plan concurrency limits.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'weond_get_gate_usage',
+    description:
+      'Check your current monthly Weond Gate quota (used, remaining out of 20/month), active concurrent Gates, and all-time request/transfer totals.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspaceId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          description: 'Optional workspace ID or slug.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'weond_close_gate',
+    description: 'Immediately close an active temporary Weond Gate and tear down its public edge route.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        gateId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 64,
+          description: 'Weond Gate ID to close (e.g. gate_...).',
+        },
+      },
+      required: ['gateId'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export async function executeTool(client, name, args = {}) {
@@ -683,6 +734,12 @@ export async function executeTool(client, name, args = {}) {
       return client.linkEnvGroup(validated);
     case 'weond_list_templates':
       return client.listTemplates({ refresh: Boolean(validated.refresh) });
+    case 'weond_list_gates':
+      return client.listGates({ workspaceId: validated.workspaceId });
+    case 'weond_get_gate_usage':
+      return client.getGateUsage({ workspaceId: validated.workspaceId });
+    case 'weond_close_gate':
+      return client.closeGate(validated.gateId);
   }
 
   throw new ToolValidationError(`Unknown tool "${name}"`);

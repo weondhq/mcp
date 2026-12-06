@@ -36,6 +36,9 @@ const EXPECTED_TOOLS = [
   'weond_delete_env_group_var',
   'weond_link_env_group',
   'weond_list_templates',
+  'weond_list_gates',
+  'weond_get_gate_usage',
+  'weond_close_gate',
 ];
 
 function makeMockFetch(handler) {
@@ -190,8 +193,8 @@ test('MCP initialize, ping, notifications, and tools/list return all 23 tools wi
   assert.equal(unknownMethod.error.code, -32601);
 
   const listed = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, client);
-  assert.equal(listed.result.tools.length, 29);
-  assert.equal(TOOLS.length, 29);
+  assert.equal(listed.result.tools.length, 32);
+  assert.equal(TOOLS.length, 32);
   assert.deepEqual(
     listed.result.tools.map((t) => t.name),
     EXPECTED_TOOLS
@@ -724,7 +727,7 @@ test('startStdioServer handles chunked NDJSON, ordering, parse/size errors, and 
   input.end();
 });
 
-test('package.json has zero external dependencies, publishConfig, files, and README documents all 29 tools without Neon', () => {
+test('package.json has zero external dependencies, publishConfig, files, and README documents all 32 tools without Neon', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
@@ -1055,4 +1058,95 @@ test('MCP security hardening: trimmed relative paths, URL/domain/env validation,
   assert.equal(toolCallErr.result.isError, true);
   assert.ok(!toolCallErr.result.content[0].text.includes(secretToken));
   assert.ok(!toolCallErr.result.content[0].text.includes(encodedToken));
+});
+
+test('weond gate MCP tools list gates, report monthly usage, close gates, and reject traversal IDs', async () => {
+  const calls = [];
+  const client = new WeondClient({
+    apiUrl: 'https://api.weond.com',
+    token: 'weond_pat_gate_test_token',
+    fetchImpl: makeMockFetch(async (url, opts) => {
+      calls.push({ url, method: opts.method });
+      if (url.endsWith('/api/gates') && opts.method === 'GET') {
+        return {
+          status: 200,
+          body: {
+            gates: [
+              {
+                id: 'gate_abc123',
+                slug: 'amber-cedar-falcon',
+                hostname: 'amber-cedar-falcon.weond.app',
+                url: 'https://amber-cedar-falcon.weond.app',
+                status: 'active',
+                localPort: 3000,
+                requestsCount: 12,
+                bandwidthBytes: 4096,
+              },
+              {
+                id: 'gate_old456',
+                slug: 'birch-coral-delta',
+                hostname: 'birch-coral-delta.weond.app',
+                url: 'https://birch-coral-delta.weond.app',
+                status: 'expired',
+                localPort: 8080,
+                requestsCount: 3,
+                bandwidthBytes: 512,
+              },
+            ],
+            usage: {
+              month: '2026-12',
+              used: 2,
+              limit: 20,
+              remaining: 18,
+              activeCount: 1,
+              maxConcurrent: 1,
+              maxDurationSeconds: 10800,
+              maxTransferBytes: 524288000,
+              totalAllTime: 2,
+              totalRequests: 15,
+              totalBandwidthBytes: 4608,
+            },
+          },
+        };
+      }
+      if (url.endsWith('/api/gates/gate_abc123') && opts.method === 'DELETE') {
+        return {
+          status: 200,
+          body: {
+            status: 'closed',
+            id: 'gate_abc123',
+            requestsCount: 12,
+            bandwidthBytes: 4096,
+          },
+        };
+      }
+      throw new Error(`unexpected call: ${opts.method} ${url}`);
+    }),
+  });
+
+  const listed = await executeTool(client, 'weond_list_gates', {});
+  assert.equal(listed.gates.length, 2);
+  assert.equal(listed.usage.limit, 20);
+  assert.equal(listed.usage.remaining, 18);
+
+  const usage = await executeTool(client, 'weond_get_gate_usage', {});
+  assert.equal(usage.usage.used, 2);
+  assert.equal(usage.activeGates.length, 1);
+  assert.equal(usage.activeGates[0].id, 'gate_abc123');
+
+  const closed = await executeTool(client, 'weond_close_gate', { gateId: 'gate_abc123' });
+  assert.equal(closed.status, 'closed');
+
+  // Traversal gateId must be rejected by JSON-RPC validation.
+  const badClose = await handleJsonRpcMessage(
+    {
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'tools/call',
+      params: { name: 'weond_close_gate', arguments: { gateId: '../admin' } },
+    },
+    client
+  );
+  assert.equal(badClose.error.code, -32602);
+  assert.equal(calls.length, 3);
 });

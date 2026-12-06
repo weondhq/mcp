@@ -24,7 +24,7 @@ Model Context Protocol (MCP) server for managing **Weond** workspaces, projects,
 }
 ```
 
-## Available Tools (29)
+## Available Tools (32)
 
 | Tool | Description |
 | --- | --- |
@@ -57,6 +57,9 @@ Model Context Protocol (MCP) server for managing **Weond** workspaces, projects,
 | `weond_unbind_plugin` | Remove an existing plugin binding and its managed environment variables. |
 | `weond_sync_plugin` | Re-sync credentials and managed environment variables for an existing plugin binding. |
 | `weond_list_templates` | List official Weond starter templates with framework, build commands, and recommended plugins. |
+| `weond_list_gates` | List active and recent temporary Weond Gate preview URLs along with monthly quota usage (max 20/month, 3-hour max lifetime). |
+| `weond_get_gate_usage` | Inspect monthly Weond Gate quota (`used`/`limit`/`remaining`), active count, and total requests & transfer bytes. |
+| `weond_close_gate` | Immediately close an active Weond Gate and tear down its public edge route. |
 
 ## Test
 
