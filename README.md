@@ -1,32 +1,32 @@
 # Official Weond MCP Server (`@weond/mcp-server`)
 
-Model Context Protocol (MCP) server for managing **Weond** workspaces, projects, deployments, build & runtime logs, usage & traffic analytics, encrypted environment variables, shared env groups, custom domains, scheduled cron jobs, starter templates, project settings, and workspace plugins directly from AI coding assistants (Antigravity, Cursor, Claude Code, Claude Desktop, Windsurf).
+Model Context Protocol (MCP) server for managing Weond workspaces, projects, deployments, logs, analytics, encrypted environment variables, shared environment groups, custom domains, cron jobs, starter templates, project settings, and workspace plugins from AI coding clients (Antigravity, Cursor, Claude Code, Claude Desktop, Windsurf, VS Code, GitHub Copilot, and Gemini CLI).
 
 ## Prerequisites
 
 1. Node.js 20+
-2. *(Optional, only when running account actions)* Sign in once with `weonc connect` in your terminal. You do **not** need to paste any API token into your IDE config.
+2. *(Optional, required for account actions)* Sign in once with `weonc connect` in your terminal. You do not need to paste an API token into your editor configuration.
 
-## Configuration (Cursor, Claude, Windsurf, Antigravity)
+## Configuration (Cursor, Claude, Windsurf, Antigravity, VS Code, Gemini CLI)
 
 ```json
 {
   "mcpServers": {
     "weond": {
-      "command": "node",
-      "args": ["/path/to/weond/tools/mcp/bin/weond-mcp.mjs"]
+      "command": "npx",
+      "args": ["-y", "@weond/mcp-server@latest"]
     }
   }
 }
 ```
 
-When you invoke an account-scoped tool (projects, deployments, Gates, environment variables, domains), `@weond/mcp-server` automatically uses your active `weonc connect` session without needing a manual token or IDE restart. If you have not signed in yet, it prompts you to run `weonc connect`.
+When you invoke an account-scoped tool (projects, deployments, Gates, environment variables, or domains), `@weond/mcp-server` reads your active `weonc connect` session without requiring a manual token or editor restart. If you have not signed in yet, it prompts you to run `weonc connect`.
 
 ## Available Tools (32)
 
 | Tool | Description |
 | --- | --- |
-| `weond_whoami` | Verify the authenticated Weond user for `WEOND_API_TOKEN` (or `WEOND_TOKEN`). |
+| `weond_whoami` | Verify the authenticated Weond user using `WEOND_API_TOKEN`, `WEOND_TOKEN`, or the active `weonc connect` CLI session. |
 | `weond_list_workspaces` | List accessible Weond workspaces. |
 | `weond_list_projects` | List projects, recent deployments, env keys, and domains in a workspace. |
 | `weond_create_project` | Create a new project from a GitHub repository (`owner/repo`), auto-inspecting build/runtime settings via `InspectRepo` when omitted, and trigger its first deployment. |
@@ -36,7 +36,7 @@ When you invoke an account-scoped tool (projects, deployments, Gates, environmen
 | `weond_queue_deployment` | Trigger a new deployment on a project/branch. |
 | `weond_cancel_deployment` | Cancel an active queued or building deployment. |
 | `weond_redeploy` | Redeploy an existing deployment. |
-| `weond_rollback_deployment` | Perform an instant zero-downtime rollback. |
+| `weond_rollback_deployment` | Roll back a project to a previous deployment. |
 | `weond_get_usage` | Fetch workspace subscription plan, prepaid credit balance, quotas, and cycle resource metering. |
 | `weond_get_project_analytics` | Fetch traffic analytics, latency percentiles, error rate, and 90-day uptime history for a project. |
 | `weond_set_env_var` | Set an encrypted environment variable across selected environments. |
@@ -62,5 +62,5 @@ When you invoke an account-scoped tool (projects, deployments, Gates, environmen
 ## Test
 
 ```bash
-cd tools/mcp && npm test
+cd services/mcp && npm test
 ```

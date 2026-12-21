@@ -42,9 +42,15 @@ export function loadWeoncStoredToken(tokenPath = resolveWeoncTokenPath()) {
   }
   return '';
 }
+const PEM_PRIVATE_KEY_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const HEADER_COOKIE_SECRET_RE =
+  /((?:x-weond-protection-bypass|x-api-key|x-auth-token)\s*[:=]\s*|(?:__weond_draft|weond_session)\s*=\s*)[^\s,;'"`]+/gi;
 const TOKEN_SCRUB_RE =
-  /(weond_(?:pat|cli|scim)_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[opsu]_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+)/gi;
+  /(weond_(?:pat|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wdm_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[opsu]_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|(?:sk|rk)_(?:live|test)_[a-zA-Z0-9_-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
 const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
+const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
+const LOG_TEXT_FIELDS = ['message', 'line', 'text', 'error', 'stderr', 'stdout', 'detail', 'raw'];
 
 export const CONTAINER_LEVEL_SPECS = Object.freeze({
   'level-spark': { cpuLimit: '0.5', memoryLimit: '512m' },
@@ -94,7 +100,9 @@ function mapInspectionToCfMode(mode, recommendedTarget) {
 
 export function scrubSecrets(text, extraSecrets = []) {
   let out = String(text ?? '')
+    .replace(PEM_PRIVATE_KEY_RE, '[redacted]')
     .replace(URL_CREDENTIALS_RE, '$1[redacted]:[redacted]@')
+    .replace(HEADER_COOKIE_SECRET_RE, '$1[redacted]')
     .replace(TOKEN_SCRUB_RE, '[redacted]');
   for (const secret of extraSecrets) {
     if (typeof secret === 'string' && secret.length >= 4) {
@@ -220,6 +228,44 @@ export class WeondClient {
     return scrubSecrets(text, extra);
   }
 
+  scrubValue(value, depth = 0) {
+    if (depth > 8 || value === null || value === undefined) return value;
+    if (typeof value === 'string') return this.scrub(value);
+    if (Array.isArray(value)) return value.map((item) => this.scrubValue(item, depth + 1));
+    if (typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = this.scrubValue(v, depth + 1);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  scrubLogEntry(entry) {
+    if (typeof entry === 'string') return this.scrub(entry);
+    if (!entry || typeof entry !== 'object') return entry;
+    const copy = { ...entry };
+    for (const field of LOG_TEXT_FIELDS) {
+      if (typeof copy[field] === 'string') {
+        copy[field] = this.scrub(copy[field]);
+      }
+    }
+    if (copy.metadata && typeof copy.metadata === 'object') {
+      copy.metadata = this.scrubValue(copy.metadata, 1);
+    }
+    if (copy.fields && typeof copy.fields === 'object') {
+      copy.fields = this.scrubValue(copy.fields, 1);
+    }
+    return copy;
+  }
+
+  scrubLastError(record) {
+    if (!record || typeof record !== 'object') return record;
+    if (typeof record.lastError !== 'string') return record;
+    return { ...record, lastError: this.scrub(record.lastError) };
+  }
+
   resolveAuthToken() {
     if (this.token) {
       return this.token;
@@ -256,7 +302,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.4.0',
+          'User-Agent': 'weond-mcp-server/1.4.1',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -392,11 +438,7 @@ export class WeondClient {
       'DeploymentLogs'
     );
     const logs = data?.deploymentLogs?.logs ?? [];
-    return logs.map((entry) =>
-      entry && typeof entry.message === 'string'
-        ? { ...entry, message: this.scrub(entry.message) }
-        : entry
-    );
+    return logs.map((entry) => this.scrubLogEntry(entry));
   }
 
   async queueDeployment(projectId, branch) {
@@ -510,7 +552,7 @@ export class WeondClient {
       { workspaceId },
       'WorkspaceCatalog'
     );
-    const domains = data?.catalog?.domains ?? [];
+    const domains = (data?.catalog?.domains ?? []).map((d) => this.scrubLastError(d));
     return projectId ? domains.filter((d) => d.projectId === projectId) : domains;
   }
 
@@ -536,7 +578,7 @@ export class WeondClient {
       }),
       'AddDomain'
     );
-    return data?.addDomain;
+    return this.scrubLastError(data?.addDomain);
   }
 
   async verifyDomain(domainId) {
@@ -552,7 +594,7 @@ export class WeondClient {
       { id: domainId },
       'VerifyDomain'
     );
-    return data?.verifyDomain;
+    return this.scrubLastError(data?.verifyDomain);
   }
 
   async updateDomain(domainId, input) {
@@ -578,7 +620,7 @@ export class WeondClient {
       }),
       'UpdateDomain'
     );
-    return data?.updateDomain;
+    return this.scrubLastError(data?.updateDomain);
   }
 
   async deleteDomain(domainId) {
@@ -604,7 +646,7 @@ export class WeondClient {
       { projectId },
       'CronJobs'
     );
-    return data?.cronJobs ?? [];
+    return (data?.cronJobs ?? []).map((c) => this.scrubLastError(c));
   }
 
   async createCronJob(input) {
@@ -629,7 +671,7 @@ export class WeondClient {
       },
       'CreateCronJob'
     );
-    return data?.createCronJob;
+    return this.scrubLastError(data?.createCronJob);
   }
 
   async updateCronJob(cronId, input) {
@@ -654,7 +696,7 @@ export class WeondClient {
       },
       'UpdateCronJob'
     );
-    return data?.updateCronJob;
+    return this.scrubLastError(data?.updateCronJob);
   }
 
   async toggleCronJob(cronId, enabled) {
@@ -692,7 +734,7 @@ export class WeondClient {
       { id: cronId },
       'RunCronJobNow'
     );
-    return data?.runCronJobNow;
+    return this.scrubLastError(data?.runCronJobNow);
   }
 
   async getRuntimeLogs(deploymentId, { limit, since } = {}) {
@@ -705,7 +747,7 @@ export class WeondClient {
       qs.set('limit', String(limit));
     }
     if (since !== undefined) {
-      if (typeof since !== 'string' || Number.isNaN(Date.parse(since))) {
+      if (typeof since !== 'string' || !RFC3339_RE.test(since) || Number.isNaN(Date.parse(since))) {
         throw new ToolValidationError('since must be a valid RFC3339/ISO-8601 timestamp.');
       }
       qs.set('since', since);
@@ -714,13 +756,10 @@ export class WeondClient {
     const res = await this.request(
       `/req/deployments/${encodeURIComponent(deploymentId)}/logs/runtime${query ? `?${query}` : ''}`
     );
-    const scrubEntry = (entry) => {
-      if (!entry || typeof entry !== 'object') return entry;
-      const copy = { ...entry };
-      if (typeof copy.message === 'string') copy.message = this.scrub(copy.message);
-      if (typeof copy.line === 'string') copy.line = this.scrub(copy.line);
-      return copy;
-    };
+    const scrubEntry = (entry) => this.scrubLogEntry(entry);
+    if (Array.isArray(res)) {
+      return res.map(scrubEntry);
+    }
     if (res && typeof res === 'object') {
       if (Array.isArray(res.logs)) {
         return { ...res, logs: res.logs.map(scrubEntry) };

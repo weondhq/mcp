@@ -180,7 +180,7 @@ test('WeondClient scrubs custom token and fetch/GraphQL/timeout errors', async (
   await assert.rejects(() => abortClient.whoami(), /timed out/);
 });
 
-test('MCP initialize, ping, notifications, and tools/list return all 23 tools without neon', async () => {
+test('MCP initialize, ping, notifications, and tools/list return all 32 tools without neon', async () => {
   const client = new WeondClient({ apiUrl: 'http://127.0.0.1:3000', token: 'weond_pat_test' });
 
   const init = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' }, client);
@@ -1210,4 +1210,66 @@ test('WeondClient auto-loads weonc connect session dynamically without manual to
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('MCP executes list/deploy/env/plugin tools, validates delete_env_var key & create port:0, and stdio bin responds to initialize', async () => {
+  const calls = [];
+  const client = new WeondClient({
+    apiUrl: 'http://127.0.0.1:3000',
+    token: 'weond_pat_test',
+    fetchImpl: makeMockFetch((url, init) => {
+      calls.push({ url, method: init?.method || 'GET', body: init?.body || '' });
+      if (url.includes('/req/graphql')) {
+        const parsed = JSON.parse(String(init?.body || '{}'));
+        const q = String(parsed.query || '');
+        if (q.includes('workspaceCatalog')) return { status: 200, body: { data: { workspaceCatalog: { projects: [{ id: 'p1', slug: 'app' }] } } } };
+        if (q.includes('queueProjectDeployment')) return { status: 200, body: { data: { queueProjectDeployment: { id: 'd1', status: 'queued' } } } };
+        if (q.includes('redeployDeployment')) return { status: 200, body: { data: { redeployDeployment: { id: 'd2', status: 'queued' } } } };
+        if (q.includes('rollbackDeployment')) return { status: 200, body: { data: { rollbackDeployment: { id: 'd3', status: 'live' } } } };
+        if (q.includes('upsertProjectEnvVar')) return { status: 200, body: { data: { upsertProjectEnvVar: { id: 'e1', key: 'API_KEY' } } } };
+        if (q.includes('deleteProjectEnvVar')) return { status: 200, body: { data: { deleteProjectEnvVar: true } } };
+      }
+      if (url.includes('/plugins')) return { status: 200, body: { providers: [], connections: [], bindings: [] } };
+      return { status: 200, body: { ok: true } };
+    }),
+  });
+
+  for (const [name, args] of [
+    ['weond_list_projects', { workspaceId: 'ws_1' }],
+    ['weond_queue_deployment', { projectId: 'p1', branch: 'main' }],
+    ['weond_redeploy', { deploymentId: 'd1' }],
+    ['weond_rollback_deployment', { projectId: 'p1', deploymentId: 'd1' }],
+    ['weond_set_env_var', { projectId: 'p1', key: 'API_KEY', value: 'v1' }],
+    ['weond_delete_env_var', { projectId: 'p1', key: 'API_KEY' }],
+    ['weond_list_plugins', { workspaceId: 'ws_1' }],
+  ]) {
+    const res = await handleJsonRpcMessage(
+      { jsonrpc: '2.0', id: name, method: 'tools/call', params: { name, arguments: args } },
+      client
+    );
+    assert.equal(res.result.isError, undefined, `tool ${name} unexpectedly errored: ${res.result.content?.[0]?.text}`);
+  }
+
+  // Negative validation: invalid env key on weond_delete_env_var
+  const badDel = await handleJsonRpcMessage(
+    { jsonrpc: '2.0', id: 'bad-del', method: 'tools/call', params: { name: 'weond_delete_env_var', arguments: { projectId: 'p1', key: '123-BAD!' } } },
+    client
+  );
+  assert.equal(badDel.error?.code, -32602);
+
+  // Negative validation: port 0 on weond_create_project without background_worker cfMode
+  const badPort = await handleJsonRpcMessage(
+    { jsonrpc: '2.0', id: 'bad-port', method: 'tools/call', params: { name: 'weond_create_project', arguments: { repoFullName: 'acme/app', port: 0 } } },
+    client
+  );
+  assert.equal(badPort.error?.code, -32602);
+
+  // Subprocess smoke test of bin/weond-mcp.mjs
+  const { execFileSync } = await import('node:child_process');
+  const binOut = execFileSync(process.execPath, [join(import.meta.dirname, '../bin/weond-mcp.mjs')], {
+    input: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0.0' } } }) + '\n',
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.match(binOut, /"serverInfo"/);
 });

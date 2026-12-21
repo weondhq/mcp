@@ -244,7 +244,8 @@ export function validateToolArguments(tool, rawArgs) {
   }
 
   switch (tool.name) {
-    case 'weond_set_env_var': {
+    case 'weond_set_env_var':
+    case 'weond_delete_env_var': {
       if (!ENV_KEY_RE.test(args.key)) {
         throw new ToolValidationError(`Invalid environment variable key "${args.key}" in arguments.key.`);
       }
@@ -445,7 +446,7 @@ export function validateToolArguments(tool, rawArgs) {
       if (args.basePath !== undefined && args.basePath !== '') {
         validateUrlPathField(args.basePath, 'arguments.basePath');
       }
-      if (args.port === 0 && args.cfMode !== undefined && args.cfMode !== 'background_worker') {
+      if (args.port === 0 && args.cfMode !== 'background_worker') {
         throw new ToolValidationError('arguments.port 0 is only allowed when cfMode is "background_worker".');
       }
       if (args.envVars !== undefined) {

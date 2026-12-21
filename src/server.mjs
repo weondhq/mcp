@@ -3,7 +3,7 @@ import { ToolValidationError, isPlainObject, validateToolArguments } from './val
 
 export const SERVER_INFO = {
   name: '@weond/mcp-server',
-  version: '1.4.0',
+  version: '1.4.1',
 };
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
@@ -82,7 +82,7 @@ function toolError(err, client) {
 export const TOOLS = [
   {
     name: 'weond_whoami',
-    description: 'Return the authenticated Weond user profile for the configured WEOND_API_TOKEN.',
+    description: 'Return the authenticated Weond user profile using WEOND_API_TOKEN, WEOND_TOKEN, or the active weonc connect CLI session.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -180,7 +180,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         projectId: { type: 'string', minLength: 1, maxLength: 128, description: 'Project UUID.' },
-        key: { type: 'string', minLength: 1, maxLength: 256, description: 'Environment variable name to delete.' },
+        key: { type: 'string', minLength: 1, maxLength: 128, description: 'Environment variable name to delete.' },
         environments: {
           type: 'array',
           minItems: 1,
@@ -358,7 +358,7 @@ export const TOOLS = [
         healthcheckPath: { type: ['string', 'null'], minLength: 1, maxLength: 160, description: 'HTTP healthcheck path starting with "/".' },
         releaseCommand: { type: ['string', 'null'], maxLength: 512, description: 'Pre-deploy release command.' },
         regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Region policy on the Weond Global Edge Network (global, eu, us).' },
-        cfMode: { type: 'string', enum: CF_MODES, description: 'Execution mode (pages for static sites; containers or background_worker for isolated Docker + gVisor containers on Pro+).' },
+        cfMode: { type: 'string', enum: CF_MODES, description: 'Execution mode (pages for static sites; containers or background_worker for containers in Weond Sandbox on Pro+).' },
         cpuLimit: { type: 'string', minLength: 1, maxLength: 16, description: 'Explicit container vCPU limit.' },
         memoryLimit: { type: 'string', minLength: 1, maxLength: 16, description: 'Explicit container memory limit (e.g. 256m, 4g).' },
         productionBranch: { type: 'string', minLength: 1, maxLength: 250, description: 'Production Git branch.' },
@@ -393,7 +393,7 @@ export const TOOLS = [
         branch: { type: 'string', minLength: 1, maxLength: 250, description: 'Optional production Git branch (defaults to repository default branch).' },
         rootDir: { type: 'string', maxLength: 160, description: 'Optional repository root directory for monorepos (defaults to ".").' },
         framework: { type: 'string', minLength: 1, maxLength: 64, description: 'Optional framework override.' },
-        cfMode: { type: 'string', enum: CF_MODES, description: 'Optional execution mode (pages for static sites; containers or background_worker for isolated Docker + gVisor containers on Pro+).' },
+        cfMode: { type: 'string', enum: CF_MODES, description: 'Optional execution mode (pages for static sites; containers or background_worker for containers in Weond Sandbox on Pro+).' },
         regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Optional region policy on the Weond Global Edge Network (global, eu, us).' },
         containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Optional Isolated Container compute level (Pro: level-spark, Team: level-core, Scale: level-pulse; Pro+ only).' },
         installCommand: { type: 'string', maxLength: 512, description: 'Optional install command override.' },
