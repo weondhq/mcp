@@ -47,7 +47,13 @@ const PEM_PRIVATE_KEY_RE =
 const HEADER_COOKIE_SECRET_RE =
   /((?:x-weond-protection-bypass|x-api-key|x-auth-token)\s*[:=]\s*|(?:__weond_draft|weond_session)\s*=\s*)[^\s,;'"`]+/gi;
 const TOKEN_SCRUB_RE =
-  /(weond_(?:pat|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wdm_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[opsu]_[a-zA-Z0-9_-]+|bearer\s+[a-zA-Z0-9._~+/=-]+|basic\s+[a-zA-Z0-9+/=_-]+|sbp_[a-zA-Z0-9_-]+|sba_[a-zA-Z0-9_-]+|napi_[a-zA-Z0-9_-]+|re_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|(?:sk|rk)_(?:live|test)_[a-zA-Z0-9_-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
+  /(weond_(?:pat|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wd[mh]_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[oprsu]_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
+// These prefixes also occur inside ordinary words such as "core_js" and "task_test_run", so they count only
+// at the start of a word and with a digit.
+const SHORT_PREFIX_TOKEN_RE =
+  /(?<![a-zA-Z0-9_])(?:re|sbp|sba|napi|(?:sk|rk)_(?:live|test))_(?=[a-zA-Z0-9_-]*\d)[a-zA-Z0-9_-]{6,}/gi;
+const AUTHORIZATION_HEADER_RE = /(authorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+)[^\s,;'"`]+/gi;
+const AUTHORIZATION_SCHEME_RE = /(?<![a-zA-Z0-9_])(bearer|basic)(\s+)([a-zA-Z0-9._~+/=-]+)/gi;
 const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const LOG_TEXT_FIELDS = ['message', 'line', 'text', 'error', 'stderr', 'stdout', 'detail', 'raw'];
@@ -98,12 +104,24 @@ function mapInspectionToCfMode(mode, recommendedTarget) {
   return 'pages';
 }
 
+// Tells "Bearer jwt.token.sig" from prose such as "Basic authentication failed".
+function looksLikeCredential(scheme, value) {
+  if (value.length >= 20 || value.endsWith('=')) return true;
+  if (scheme.toLowerCase() === 'basic') return Buffer.from(value, 'base64').toString('latin1').includes(':');
+  return /\d/.test(value) || /\w\.\w/.test(value);
+}
+
 export function scrubSecrets(text, extraSecrets = []) {
   let out = String(text ?? '')
     .replace(PEM_PRIVATE_KEY_RE, '[redacted]')
     .replace(URL_CREDENTIALS_RE, '$1[redacted]:[redacted]@')
     .replace(HEADER_COOKIE_SECRET_RE, '$1[redacted]')
-    .replace(TOKEN_SCRUB_RE, '[redacted]');
+    .replace(TOKEN_SCRUB_RE, '[redacted]')
+    .replace(SHORT_PREFIX_TOKEN_RE, '[redacted]')
+    .replace(AUTHORIZATION_HEADER_RE, '$1[redacted]')
+    .replace(AUTHORIZATION_SCHEME_RE, (match, scheme, _gap, value) =>
+      looksLikeCredential(scheme, value) ? '[redacted]' : match
+    );
   for (const secret of extraSecrets) {
     if (typeof secret === 'string' && secret.length >= 4) {
       out = out.split(secret).join('[redacted]');
@@ -302,7 +320,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.4.1',
+          'User-Agent': 'weond-mcp-server/1.4.2',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,

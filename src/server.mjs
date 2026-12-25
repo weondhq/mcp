@@ -3,7 +3,7 @@ import { ToolValidationError, isPlainObject, validateToolArguments } from './val
 
 export const SERVER_INFO = {
   name: '@weond/mcp-server',
-  version: '1.4.1',
+  version: '1.4.2',
 };
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
@@ -79,7 +79,7 @@ function toolError(err, client) {
   return result;
 }
 
-export const TOOLS = [
+const TOOL_DEFINITIONS = [
   {
     name: 'weond_whoami',
     description: 'Return the authenticated Weond user profile using WEOND_API_TOKEN, WEOND_TOKEN, or the active weonc connect CLI session.',
@@ -142,7 +142,7 @@ export const TOOLS = [
   },
   {
     name: 'weond_rollback_deployment',
-    description: 'Perform an instant zero-downtime rollback of a project to a previous ready deployment.',
+    description: 'Perform a fast zero-downtime rollback of a project to a previous ready deployment.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -353,7 +353,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         projectId: { type: 'string', minLength: 1, maxLength: 128, description: 'Project UUID.' },
-        containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Isolated Container compute level (Pro: level-spark 0.5 vCPU/512 MiB, Team: level-core 1 vCPU/1 GiB, Scale: level-pulse 2 vCPU/2 GiB; Pro+ only).' },
+        containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Isolated Container compute level (Pro: level-spark 0.5 vCPU/512 MiB, Custom: level-pulse 2 vCPU/2 GiB; Pro and Custom only).' },
         port: { type: ['integer', 'null'], minimum: 0, maximum: 65535, description: 'Listening port (1..65535, 0 for background_worker, or null to clear).' },
         healthcheckPath: { type: ['string', 'null'], minLength: 1, maxLength: 160, description: 'HTTP healthcheck path starting with "/".' },
         releaseCommand: { type: ['string', 'null'], maxLength: 512, description: 'Pre-deploy release command.' },
@@ -395,7 +395,7 @@ export const TOOLS = [
         framework: { type: 'string', minLength: 1, maxLength: 64, description: 'Optional framework override.' },
         cfMode: { type: 'string', enum: CF_MODES, description: 'Optional execution mode (pages for static sites; containers or background_worker for containers in Weond Sandbox on Pro+).' },
         regionPolicy: { type: 'string', enum: REGION_POLICIES, description: 'Optional region policy on the Weond Global Edge Network (global, eu, us).' },
-        containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Optional Isolated Container compute level (Pro: level-spark, Team: level-core, Scale: level-pulse; Pro+ only).' },
+        containerLevel: { type: 'string', enum: CONTAINER_LEVELS, description: 'Optional Isolated Container compute level (Pro: level-spark, Custom: level-pulse; Pro and Custom only).' },
         installCommand: { type: 'string', maxLength: 512, description: 'Optional install command override.' },
         buildCommand: { type: 'string', maxLength: 512, description: 'Optional build command override.' },
         startCommand: { type: 'string', maxLength: 512, description: 'Optional start command override.' },
@@ -630,6 +630,33 @@ export const TOOLS = [
     },
   },
 ];
+
+const READ_ONLY_TOOLS = /^weond_(?:whoami|list_|get_)/;
+const DESTRUCTIVE_TOOLS = new Set([
+  'weond_rollback_deployment',
+  'weond_set_env_var',
+  'weond_delete_env_var',
+  'weond_unbind_plugin',
+  'weond_manage_domains',
+  'weond_manage_crons',
+  'weond_update_project_settings',
+  'weond_delete_project',
+  'weond_cancel_deployment',
+  'weond_set_env_group_var',
+  'weond_delete_env_group_var',
+  'weond_link_env_group',
+  'weond_close_gate',
+]);
+
+// Clients use these hints to ask the user before a tool deletes or replaces something. Logs that the assistant
+// reads can contain instructions written by strangers, so the question matters.
+export const TOOLS = TOOL_DEFINITIONS.map((tool) => ({
+  ...tool,
+  annotations: {
+    readOnlyHint: READ_ONLY_TOOLS.test(tool.name),
+    destructiveHint: DESTRUCTIVE_TOOLS.has(tool.name),
+  },
+}));
 
 export async function executeTool(client, name, args = {}) {
   const tool = TOOLS.find((t) => t.name === name);

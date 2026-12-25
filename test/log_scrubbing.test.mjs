@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WeondClient } from '../src/client.mjs';
+import { WeondClient, scrubSecrets } from '../src/client.mjs';
+import { TOOLS } from '../src/server.mjs';
 
 test('getDeploymentLogs and getRuntimeLogs scrub secrets before returning to LLM context', async () => {
   const token = 'weond_pat_supersecret1234567890';
@@ -143,4 +144,43 @@ test('scrubs newer Weond secrets, JWTs, PEM keys, cookies, nested runtime metada
   const crons = await client.listCronJobs('proj-1');
   assert.ok(!crons[0].lastError.includes('sess_secret_xyz'));
   assert.ok(!crons[0].lastError.includes('eyJhbGciOi'));
+});
+
+test('keeps ordinary log text that only resembles a credential', () => {
+  for (const line of [
+    'Error: cannot find module core_js/store_utils',
+    'GET /share_link2 200 at pre_deploy_step_12',
+    'running task_test_42_integration',
+    'Basic authentication failed, see basic usage',
+    'Bearer token is missing',
+  ]) {
+    assert.equal(scrubSecrets(line), line);
+  }
+});
+
+test('scrubs credentials in every common position', () => {
+  // Assembled from two parts, so that secret scanners do not report this file.
+  for (const [before, prefix, rest, after] of [
+    ['key=', 're_', '9xKpQ2mZ_abc', ''],
+    ['https://x.test/?k=%20', 'ghp_', 'Abc123', ''],
+    ['STRIPE=', 'sk_live_', '4eC39HqLyjWD', ''],
+    ['Authorization: Bearer ', 'abcd', 'efgh', ''],
+    ['{"authorization":"Basic ', 'dXNl', 'cjpw', '"}'],
+    ['sent Basic ', 'dXNl', 'cjpwYXNz', ' upstream'],
+    ['curl -H "bearer ', 'a1b2', 'c3d4', '"'],
+    ['hook /api/hooks/deploy/', 'wdh_', '0123456789abcdef', ''],
+  ]) {
+    const scrubbed = scrubSecrets(before + prefix + rest + after);
+    assert.ok(!scrubbed.includes(rest), scrubbed);
+  }
+});
+
+test('marks tools that read, change, or destroy', () => {
+  const hints = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool.annotations]));
+  assert.deepEqual(hints.weond_get_runtime_logs, { readOnlyHint: true, destructiveHint: false });
+  assert.deepEqual(hints.weond_queue_deployment, { readOnlyHint: false, destructiveHint: false });
+  assert.deepEqual(hints.weond_delete_project, { readOnlyHint: false, destructiveHint: true });
+  for (const [name, { destructiveHint }] of Object.entries(hints)) {
+    if (/delete|unbind|cancel|close|rollback/.test(name)) assert.ok(destructiveHint, name);
+  }
 });
