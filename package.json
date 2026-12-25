@@ -16,7 +16,7 @@
     "node": ">=20.0.0"
   },
   "bin": {
-    "weond-mcp": "./bin/weond-mcp.mjs"
+    "weond-mcp": "bin/weond-mcp.mjs"
   },
   "exports": {
     ".": "./src/server.mjs",
