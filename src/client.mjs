@@ -320,7 +320,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/2.0.0',
+          'User-Agent': 'weond-mcp-server/2.1.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -660,7 +660,7 @@ export class WeondClient {
     const data = await this.graphql(
       `query CronJobs($projectId: UUID!) {
         cronJobs(projectId: $projectId) {
-          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule timeZone path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       { projectId },
@@ -674,7 +674,7 @@ export class WeondClient {
     const data = await this.graphql(
       `mutation CreateCronJob($input: CreateCronJobInput!) {
         createCronJob(input: $input) {
-          id projectId name schedule path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule timeZone path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       {
@@ -682,6 +682,7 @@ export class WeondClient {
           projectId: input.projectId,
           name: input.name,
           schedule: input.schedule,
+          timeZone: input.timeZone,
           path: input.path,
           httpMethod: input.httpMethod,
           maxRetries: input.maxRetries,
@@ -699,7 +700,7 @@ export class WeondClient {
     const data = await this.graphql(
       `mutation UpdateCronJob($id: UUID!, $input: UpdateCronJobInput!) {
         updateCronJob(id: $id, input: $input) {
-          id projectId name schedule path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule timeZone path httpMethod maxRetries hasSecret signingSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       {
@@ -707,6 +708,7 @@ export class WeondClient {
         input: stripUndefined({
           name: input.name,
           schedule: input.schedule,
+          timeZone: input.timeZone,
           path: input.path,
           httpMethod: input.httpMethod,
           maxRetries: input.maxRetries,
@@ -748,7 +750,7 @@ export class WeondClient {
     const data = await this.graphql(
       `mutation RunCronJobNow($id: UUID!) {
         runCronJobNow(id: $id) {
-          id projectId name schedule path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
+          id projectId name schedule timeZone path httpMethod maxRetries hasSecret enabled lastRunAt nextRunAt lastStatus lastError
         }
       }`,
       { id: cronId },

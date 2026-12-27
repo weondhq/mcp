@@ -208,7 +208,7 @@ function validateCronSchedule(value, fieldName) {
   assertNonBlankString(value, fieldName);
   const fields = value.trim().split(/\s+/);
   if (fields.length !== 5) {
-    throw new ToolValidationError(`${fieldName} must be a 5-field UTC cron expression.`);
+    throw new ToolValidationError(`${fieldName} must be a 5-field cron expression.`);
   }
 }
 
@@ -358,6 +358,7 @@ export function validateToolArguments(tool, rawArgs) {
           if (
             args.name === undefined &&
             args.schedule === undefined &&
+            args.timeZone === undefined &&
             args.path === undefined &&
             args.httpMethod === undefined &&
             args.maxRetries === undefined &&

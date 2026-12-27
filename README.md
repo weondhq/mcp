@@ -88,7 +88,7 @@ The server reads that session whenever it needs it. No key goes into the editor 
 
 ### Operations
 
-The last four tools cover the rest of the platform: scheduled releases, canary, deploy hooks, alerts, webhooks, log drains, members, tokens, billing, the firewall, previews, single sign-on and more. Each operation has the name of its CLI command, for example `releases schedule`.
+The last four tools cover the rest of the platform: scheduled releases, canary, deploy hooks, alerts, webhooks, log drains, members, tokens, billing, the firewall, previews, live redirects and maintenance mode, ready-made images, certificates, single sign-on and more. Each operation has the name of its CLI command, for example `releases schedule`.
 
 ```json
 {

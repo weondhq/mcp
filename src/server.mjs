@@ -12,7 +12,7 @@ import { ToolValidationError, isPlainObject, validateToolArguments } from './val
 
 export const SERVER_INFO = {
   name: '@weond/mcp-server',
-  version: '2.0.0',
+  version: '2.1.0',
 };
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
@@ -342,7 +342,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'weond_manage_crons',
-    description: 'List, create, update, toggle, delete, or trigger scheduled 5-field UTC cron jobs for a Weond project.',
+    description: 'List, create, update, toggle, delete, or trigger scheduled cron jobs for a Weond project.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -350,7 +350,8 @@ const TOOL_DEFINITIONS = [
         projectId: { type: 'string', minLength: 1, maxLength: 128, description: 'Project UUID (required for list and create).' },
         cronId: { type: 'string', minLength: 1, maxLength: 128, description: 'Cron job UUID (required for update, toggle, delete, run).' },
         name: { type: 'string', minLength: 1, maxLength: 64, description: 'Cron job name (required for create).' },
-        schedule: { type: 'string', minLength: 9, maxLength: 100, description: '5-field UTC cron expression (required for create).' },
+        schedule: { type: 'string', minLength: 9, maxLength: 100, description: '5-field cron expression (required for create).' },
+        timeZone: { type: 'string', minLength: 1, maxLength: 64, description: 'Time zone of the schedule, such as Europe/Istanbul (UTC by default).' },
         path: { type: 'string', minLength: 1, maxLength: 256, description: 'HTTP request path starting with "/" (required for create).' },
         httpMethod: { type: 'string', enum: ['GET', 'POST'], description: 'HTTP method invoked on schedule.' },
         maxRetries: { type: 'integer', minimum: 0, maximum: 5, description: 'Maximum retry attempts on failure (0..5).' },
