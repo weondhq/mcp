@@ -7,7 +7,7 @@ const DEFAULT_API_URL = 'https://api.weond.com';
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MiB
 const MAX_CLI_TOKEN_FILE_BYTES = 16 * 1024; // 16 KiB
 
-export function resolveWeoncTokenPath({
+export function resolveCliTokenPath({
   platform = process.platform,
   env = process.env,
   homeDir = os.homedir(),
@@ -23,7 +23,7 @@ export function resolveWeoncTokenPath({
   return path.join(configBase, 'weonc', 'token.json');
 }
 
-export function loadWeoncStoredToken(tokenPath = resolveWeoncTokenPath()) {
+export function loadCliStoredToken(tokenPath = resolveCliTokenPath()) {
   if (!tokenPath) {
     return '';
   }
@@ -38,7 +38,7 @@ export function loadWeoncStoredToken(tokenPath = resolveWeoncTokenPath()) {
       return parsed.access_token.trim();
     }
   } catch {
-    // Missing or unreadable CLI token file simply means not signed in via `weonc connect`.
+    // Missing or unreadable CLI token file simply means not signed in via `wec connect`.
   }
   return '';
 }
@@ -289,7 +289,7 @@ export class WeondClient {
       return this.token;
     }
     if (this.useCliSession) {
-      const cliTok = loadWeoncStoredToken(this.cliTokenPath || resolveWeoncTokenPath());
+      const cliTok = loadCliStoredToken(this.cliTokenPath || resolveCliTokenPath());
       if (cliTok) {
         this.lastLoadedCliToken = cliTok;
         return cliTok;
@@ -302,14 +302,14 @@ export class WeondClient {
     const resolved = this.resolveAuthToken();
     if (!resolved) {
       throw new Error(
-        "Not signed in to Weond. Run 'weonc connect' in your terminal to sign in with your Weond account (no manual token required)."
+        "Not signed in to Weond. Run 'wec connect' in your terminal to sign in with your Weond account (no manual token required)."
       );
     }
     return resolved;
   }
 
-  async request(path, { method = 'GET', body, timeoutMs = 20000 } = {}) {
-    const token = this.requireToken();
+  async request(path, { method = 'GET', body, bearer, timeoutMs = 20000 } = {}) {
+    const token = bearer ?? this.requireToken();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
@@ -320,7 +320,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/1.4.2',
+          'User-Agent': 'weond-mcp-server/2.0.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -346,6 +346,8 @@ export class WeondClient {
       try {
         parsed = JSON.parse(raw);
       } catch {
+        // Some routes answer a success with plain text.
+        if (res.ok && bearer) return { ok: true };
         const contentType = String(res.headers?.get?.('content-type') || '')
           .split(';')[0]
           .trim();

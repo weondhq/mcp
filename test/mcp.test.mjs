@@ -7,9 +7,9 @@ import { PassThrough } from 'node:stream';
 import {
   CONTAINER_LEVEL_SPECS,
   WeondClient,
-  loadWeoncStoredToken,
+  loadCliStoredToken,
   normalizeApiBase,
-  resolveWeoncTokenPath,
+  resolveCliTokenPath,
   scrubSecrets,
 } from '../src/client.mjs';
 import { TOOLS, executeTool, handleJsonRpcMessage, startStdioServer } from '../src/server.mjs';
@@ -48,6 +48,14 @@ const EXPECTED_TOOLS = [
   'weond_list_gates',
   'weond_get_gate_usage',
   'weond_close_gate',
+  'weond_list_config_stores',
+  'weond_get_config_store',
+  'weond_create_config_store',
+  'weond_change_config_items',
+  'weond_find_operations',
+  'weond_run_read_operation',
+  'weond_run_change_operation',
+  'weond_run_delete_operation',
 ];
 
 function makeMockFetch(handler) {
@@ -180,7 +188,7 @@ test('WeondClient scrubs custom token and fetch/GraphQL/timeout errors', async (
   await assert.rejects(() => abortClient.whoami(), /timed out/);
 });
 
-test('MCP initialize, ping, notifications, and tools/list return all 32 tools without neon', async () => {
+test('MCP initialize, ping, notifications, and tools/list return all tools without neon', async () => {
   const client = new WeondClient({ apiUrl: 'http://127.0.0.1:3000', token: 'weond_pat_test' });
 
   const init = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' }, client);
@@ -202,8 +210,8 @@ test('MCP initialize, ping, notifications, and tools/list return all 32 tools wi
   assert.equal(unknownMethod.error.code, -32601);
 
   const listed = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, client);
-  assert.equal(listed.result.tools.length, 32);
-  assert.equal(TOOLS.length, 32);
+  assert.equal(listed.result.tools.length, EXPECTED_TOOLS.length);
+  assert.equal(TOOLS.length, EXPECTED_TOOLS.length);
   assert.deepEqual(
     listed.result.tools.map((t) => t.name),
     EXPECTED_TOOLS
@@ -246,7 +254,7 @@ test('MCP tools/call executes against mocked Weond API and returns isError when 
     noTokenClient
   );
   assert.equal(errRes.result.isError, true);
-  assert.match(errRes.result.content[0].text, /weonc connect/);
+  assert.match(errRes.result.content[0].text, /wec connect/);
 });
 
 test('strict schema, prototype pollution, path safety, and cross-field validation map to -32602', async () => {
@@ -736,7 +744,7 @@ test('startStdioServer handles chunked NDJSON, ordering, parse/size errors, and 
   input.end();
 });
 
-test('package.json has zero external dependencies, publishConfig, files, and README documents all 32 tools without Neon', () => {
+test('package.json has zero external dependencies, publishConfig, files, and README documents all tools without Neon', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
@@ -1160,7 +1168,7 @@ test('weond gate MCP tools list gates, report monthly usage, close gates, and re
   assert.equal(calls.length, 3);
 });
 
-test('WeondClient auto-loads weonc connect session dynamically without manual token, rejects symlinks, and scrubs token', async () => {
+test('WeondClient auto-loads wec connect session dynamically without manual token, rejects symlinks, and scrubs token', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'weond-mcp-cli-sess-'));
   try {
     const tokenPath = join(dir, 'token.json');
@@ -1178,22 +1186,22 @@ test('WeondClient auto-loads weonc connect session dynamically without manual to
       }),
     });
 
-    // 1. Before `weonc connect`, calling an account tool prompts the user to run `weonc connect`.
+    // 1. Before `wec connect`, calling an account tool prompts the user to run `wec connect`.
     const before = await handleJsonRpcMessage(
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'weond_whoami', arguments: {} } },
       client
     );
     assert.equal(before.result.isError, true);
-    assert.match(before.result.content[0].text, /weonc connect/);
+    assert.match(before.result.content[0].text, /wec connect/);
 
     // 2. Symlink token files MUST be refused.
     const realTarget = join(dir, 'real.json');
     writeFileSync(realTarget, JSON.stringify({ access_token: 'weond_cli_symlink_secret' }));
     symlinkSync(realTarget, tokenPath);
-    assert.equal(loadWeoncStoredToken(tokenPath), '');
+    assert.equal(loadCliStoredToken(tokenPath), '');
     rmSync(tokenPath);
 
-    // 3. After `weonc connect` writes token.json, the same running MCP client picks it up dynamically without restart.
+    // 3. After `wec connect` writes token.json, the same running MCP client picks it up dynamically without restart.
     const cliSecret = 'weond_cli_live_session_token_999';
     writeFileSync(tokenPath, JSON.stringify({ access_token: cliSecret, token_type: 'Bearer' }));
     const after = await handleJsonRpcMessage(
@@ -1204,9 +1212,9 @@ test('WeondClient auto-loads weonc connect session dynamically without manual to
     assert.equal(seenAuth[0], `Bearer ${cliSecret}`);
     assert.ok(!client.scrub(`failed with ${cliSecret}`).includes(cliSecret));
 
-    // 4. Platform path resolution matches `weonc` conventions.
-    assert.ok(resolveWeoncTokenPath({ platform: 'linux', env: { XDG_CONFIG_HOME: '/tmp/xdg' }, homeDir: '/home/u' }).endsWith('/tmp/xdg/weonc/token.json'));
-    assert.ok(resolveWeoncTokenPath({ platform: 'darwin', env: {}, homeDir: '/Users/u' }).includes('Library/Application Support/weonc/token.json'));
+    // 4. The CLI keeps its session in the folder it had under its old name.
+    assert.ok(resolveCliTokenPath({ platform: 'linux', env: { XDG_CONFIG_HOME: '/tmp/xdg' }, homeDir: '/home/u' }).endsWith('/tmp/xdg/weonc/token.json'));
+    assert.ok(resolveCliTokenPath({ platform: 'darwin', env: {}, homeDir: '/Users/u' }).includes('Library/Application Support/weonc/token.json'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
