@@ -320,7 +320,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/2.2.0',
+          'User-Agent': 'weond-mcp-server/2.3.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
