@@ -1,3 +1,5 @@
+<a href="https://weond.com"><img align="right" src="https://weond.com/brand/badge/runs-on-weond-dark.svg" alt="Runs on Weond"></a>
+
 # Weond MCP server
 
 `@weond/mcp-server` lets AI agents run your [Weond](https://weond.com) account. They can deploy projects, read logs, release in steps, change settings in running apps, and manage domains, members and billing. It works with Claude Code, Claude Desktop, Codex, Cursor, VS Code, Copilot, Gemini CLI, Windsurf, Antigravity and every other client that starts MCP servers over stdio.
