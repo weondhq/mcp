@@ -47,7 +47,7 @@ const PEM_PRIVATE_KEY_RE =
 const HEADER_COOKIE_SECRET_RE =
   /((?:x-weond-protection-bypass|x-api-key|x-auth-token)\s*[:=]\s*|(?:__weond_draft|weond_session)\s*=\s*)[^\s,;'"`]+/gi;
 const TOKEN_SCRUB_RE =
-  /(weond_(?:pat|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wd[mh]_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[oprsu]_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
+  /(weond_(?:pat|con|ref|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wd[mh]_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[oprsu]_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
 // These prefixes also occur inside ordinary words such as "core_js" and "task_test_run", so they count only
 // at the start of a word and with a digit.
 const SHORT_PREFIX_TOKEN_RE =
@@ -78,6 +78,22 @@ export const CONTAINER_LEVEL_SPECS = Object.freeze({
   'level-apex': { cpuLimit: '2', memoryLimit: '2048m' },
   'standard-4': { cpuLimit: '2', memoryLimit: '2048m' },
 });
+
+const PROJECT_FIELDS = [
+  'id', 'name', 'slug', 'repoFullName', 'productionBranch', 'framework', 'cfMode',
+  'primaryHost', 'customHost', 'activeDeploymentId', 'activeDeploymentStatus', 'createdAt', 'updatedAt',
+];
+const DEPLOYMENT_FIELDS = ['id', 'status', 'gitRef', 'environment', 'previewHost', 'commitSha', 'commitMessage', 'createdAt', 'finishedAt'];
+const LISTED_DEPLOYMENTS = 5;
+
+/** The named fields, without those that say nothing. */
+function pick(source, names) {
+  return Object.fromEntries(names.filter((name) => source[name] !== undefined && source[name] !== null && source[name] !== '').map((name) => [name, source[name]]));
+}
+
+function without(source, names) {
+  return source && typeof source === 'object' ? Object.fromEntries(Object.entries(source).filter(([name]) => !names.includes(name))) : source;
+}
 
 function stripUndefined(obj) {
   const out = {};
@@ -320,7 +336,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/2.3.0',
+          'User-Agent': 'weond-mcp-server/2.4.0',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -423,7 +439,7 @@ export class WeondClient {
             id name slug gitProvider repoFullName productionBranch runtime
             primaryHost customHost activeDeploymentId createdAt updatedAt
             deployments { id status gitRef environment previewHost commitSha commitMessage createdAt finishedAt error }
-            env { id key environments }
+            env { id key environments values { environment fingerprint updatedAt readable } }
           }
           domains { id projectId hostname environment status sslStatus }
         }
@@ -431,19 +447,19 @@ export class WeondClient {
       { workspaceId },
       'WorkspaceCatalog'
     );
-    const catalog = data?.catalog ?? { projects: [], domains: [] };
-    if (Array.isArray(catalog.projects)) {
-      catalog.projects = catalog.projects.map((p) => ({
-        ...p,
-        deployments: Array.isArray(p.deployments)
-          ? p.deployments.map((d) => ({
-              ...d,
-              error: typeof d.error === 'string' ? this.scrub(d.error) : d.error,
-            }))
-          : p.deployments,
-      }));
-    }
-    return catalog;
+    // The API answers with every setting of each project. The operation "projects get" is there for one of them.
+    const catalog = data?.catalog ?? {};
+    return {
+      projects: (catalog.projects ?? []).map((p) => ({
+        ...pick(p, PROJECT_FIELDS),
+        deployments: (p.deployments ?? []).slice(0, LISTED_DEPLOYMENTS).map((d) => ({
+          ...pick(d, DEPLOYMENT_FIELDS),
+          ...(d.error ? { error: this.scrub(d.error) } : {}),
+        })),
+        env: (p.env ?? []).map((variable) => pick(variable, ['key', 'environments'])),
+      })),
+      domains: (catalog.domains ?? []).map((d) => pick(d, ['id', 'projectId', 'hostname', 'environment', 'redirectTarget', 'status', 'sslStatus'])),
+    };
   }
 
   async getDeploymentLogs(deploymentId, limit = 200) {
@@ -516,10 +532,13 @@ export class WeondClient {
     return data?.deleteEnvVar;
   }
 
-  listPlugins(workspaceId) {
+  async listPlugins(workspaceId) {
     assertSafePathId(workspaceId, 'workspaceId');
     const qs = new URLSearchParams({ workspaceId });
-    return this.request(`/api/plugins/catalog?${qs.toString()}`);
+    const answer = await this.request(`/api/plugins/catalog?${qs.toString()}`);
+    // The rest of the catalog is text for the dashboard.
+    if (!Array.isArray(answer?.catalog)) return answer;
+    return { ...answer, catalog: answer.catalog.map((plugin) => pick(plugin, ['id', 'name', 'category', 'tagline', 'resourceLabel', 'envPreviewKeys'])) };
   }
 
   listPluginResources(provider, workspaceId) {
@@ -1000,7 +1019,8 @@ export class WeondClient {
 
     return {
       workspaceId,
-      subscription,
+      // The numbers of the payment provider mean nothing outside of it.
+      subscription: without(subscription, ['polarCustomerId', 'polarSubscriptionId', 'mockMode']),
       credits,
       usage: usageData?.usage ?? null,
     };

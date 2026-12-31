@@ -4,9 +4,22 @@
 
 `@weond/mcp-server` lets AI agents run your [Weond](https://weond.com) account. They can deploy projects, read logs, release in steps, change settings in running apps, and manage domains, members and billing. It works with Claude Code, Claude Desktop, Codex, Cursor, VS Code, Copilot, Gemini CLI, Windsurf, Antigravity and every other client that starts MCP servers over stdio.
 
-## Set up
+## In Claude
 
-You need Node.js 20 or newer. In Claude Code or Codex, run:
+Claude needs no installation. Add `https://mcp.weond.com` as a custom connector under [Connectors](https://claude.ai/customize/connectors), or in Claude Code:
+
+```bash
+claude mcp add --transport http weond https://mcp.weond.com
+claude mcp login weond
+```
+
+You sign in on weond.com and choose what Claude may do. More about it: [developers.weond.com/mcp](https://developers.weond.com/mcp).
+
+## Set up on your computer
+
+This package runs on your computer and works with every client.
+
+You need Node.js 20.10 or newer. In Claude Code or Codex, run:
 
 ```bash
 claude mcp add weond -- npx -y @weond/mcp-server@latest
@@ -73,8 +86,17 @@ The server reads that session whenever it needs it. No key goes into the editor 
 | `weond_set_env_group_var` | Set a variable in a group |
 | `weond_delete_env_group_var` | Delete a variable from a group |
 | `weond_link_env_group` | Link projects to a group |
-| `weond_manage_domains` | List, add, verify, change and delete domains |
-| `weond_manage_crons` | List, create, change, run and delete cron jobs |
+| `weond_list_domains` | List domains with their DNS records |
+| `weond_add_domain` | Add a domain |
+| `weond_verify_domain` | Check the DNS records of a domain now |
+| `weond_update_domain` | Change a domain or its redirect |
+| `weond_delete_domain` | Delete a domain |
+| `weond_list_crons` | List cron jobs |
+| `weond_create_cron` | Create a cron job |
+| `weond_update_cron` | Change a cron job |
+| `weond_toggle_cron` | Turn a cron job on or off |
+| `weond_run_cron` | Run a cron job now |
+| `weond_delete_cron` | Delete a cron job |
 | `weond_list_plugins` | List connected services |
 | `weond_list_plugin_resources` | List databases or stores of a service |
 | `weond_bind_plugin` | Give projects access to one |

@@ -212,6 +212,12 @@ function validateCronSchedule(value, fieldName) {
   }
 }
 
+function requireChange(args, idName) {
+  if (!Object.keys(args).some((name) => name !== idName && args[name] !== undefined)) {
+    throw new ToolValidationError(`Say what to change besides arguments.${idName}.`);
+  }
+}
+
 export function validateToolArguments(tool, rawArgs) {
   if (!tool || typeof tool !== 'object') {
     throw new ToolValidationError('Invalid tool definition.');
@@ -252,7 +258,8 @@ export function validateToolArguments(tool, rawArgs) {
       break;
     }
 
-    case 'weond_manage_domains': {
+    case 'weond_add_domain':
+    case 'weond_update_domain': {
       if (args.hostname !== undefined) {
         assertNonBlankString(args.hostname, 'arguments.hostname', { allowWhitespace: false });
         if (/[?#@:/\\]/.test(args.hostname) || args.hostname.includes('://')) {
@@ -287,102 +294,20 @@ export function validateToolArguments(tool, rawArgs) {
         assertNonBlankString(args.gitBranch, 'arguments.gitBranch', { allowWhitespace: false });
       }
 
-      switch (args.action) {
-        case 'list':
-          if (!args.workspaceId) {
-            throw new ToolValidationError('arguments.workspaceId is required when action is "list".');
-          }
-          break;
-        case 'add':
-          if (!args.hostname) {
-            throw new ToolValidationError('arguments.hostname is required when action is "add".');
-          }
-          if (!args.workspaceId && !args.projectId) {
-            throw new ToolValidationError('arguments.workspaceId or arguments.projectId is required when action is "add".');
-          }
-          break;
-        case 'verify':
-        case 'delete':
-          if (!args.domainId) {
-            throw new ToolValidationError(`arguments.domainId is required when action is "${args.action}".`);
-          }
-          break;
-        case 'update':
-          if (!args.domainId) {
-            throw new ToolValidationError('arguments.domainId is required when action is "update".');
-          }
-          if (
-            args.workspaceId === undefined &&
-            args.projectId === undefined &&
-            args.environment === undefined &&
-            args.gitBranch === undefined &&
-            args.redirectTarget === undefined &&
-            args.redirectStatus === undefined
-          ) {
-            throw new ToolValidationError('At least one domain field to update must be provided when action is "update".');
-          }
-          break;
+      if (tool.name === 'weond_add_domain' && !args.workspaceId && !args.projectId) {
+        throw new ToolValidationError('arguments.workspaceId or arguments.projectId is required.');
       }
+      if (tool.name === 'weond_update_domain') requireChange(args, 'domainId');
       break;
     }
 
-    case 'weond_manage_crons': {
+    case 'weond_create_cron':
+    case 'weond_update_cron': {
       if (args.name !== undefined) assertNonBlankString(args.name, 'arguments.name');
       if (args.schedule !== undefined) validateCronSchedule(args.schedule, 'arguments.schedule');
       if (args.path !== undefined) validateCronPath(args.path, 'arguments.path');
 
-      switch (args.action) {
-        case 'list':
-          if (!args.projectId) {
-            throw new ToolValidationError('arguments.projectId is required when action is "list".');
-          }
-          break;
-        case 'create':
-          if (!args.projectId) {
-            throw new ToolValidationError('arguments.projectId is required when action is "create".');
-          }
-          if (!args.name) {
-            throw new ToolValidationError('arguments.name is required when action is "create".');
-          }
-          if (!args.schedule) {
-            throw new ToolValidationError('arguments.schedule is required when action is "create".');
-          }
-          if (!args.path) {
-            throw new ToolValidationError('arguments.path is required when action is "create".');
-          }
-          break;
-        case 'update':
-          if (!args.cronId) {
-            throw new ToolValidationError('arguments.cronId is required when action is "update".');
-          }
-          if (
-            args.name === undefined &&
-            args.schedule === undefined &&
-            args.timeZone === undefined &&
-            args.path === undefined &&
-            args.httpMethod === undefined &&
-            args.maxRetries === undefined &&
-            args.secret === undefined &&
-            args.regenerateSecret === undefined
-          ) {
-            throw new ToolValidationError('At least one cron field to update must be provided when action is "update".');
-          }
-          break;
-        case 'toggle':
-          if (!args.cronId) {
-            throw new ToolValidationError('arguments.cronId is required when action is "toggle".');
-          }
-          if (typeof args.enabled !== 'boolean') {
-            throw new ToolValidationError('arguments.enabled is required when action is "toggle".');
-          }
-          break;
-        case 'delete':
-        case 'run':
-          if (!args.cronId) {
-            throw new ToolValidationError(`arguments.cronId is required when action is "${args.action}".`);
-          }
-          break;
-      }
+      if (tool.name === 'weond_update_cron') requireChange(args, 'cronId');
       break;
     }
 

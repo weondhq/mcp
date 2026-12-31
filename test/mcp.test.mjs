@@ -30,8 +30,17 @@ const EXPECTED_TOOLS = [
   'weond_bind_plugin',
   'weond_unbind_plugin',
   'weond_sync_plugin',
-  'weond_manage_domains',
-  'weond_manage_crons',
+  'weond_list_domains',
+  'weond_add_domain',
+  'weond_verify_domain',
+  'weond_update_domain',
+  'weond_delete_domain',
+  'weond_list_crons',
+  'weond_create_cron',
+  'weond_update_cron',
+  'weond_toggle_cron',
+  'weond_run_cron',
+  'weond_delete_cron',
   'weond_get_runtime_logs',
   'weond_update_project_settings',
   'weond_create_project',
@@ -341,13 +350,13 @@ test('strict schema, prototype pollution, path safety, and cross-field validatio
   await expectInvalidParams('weond_link_env_group', { groupId: 'evg_1' }, /projectId/);
   await expectInvalidParams('weond_link_env_group', { groupId: 'evg_1', action: 'unlink', projectIds: ['p1', 'p2'] }, /exactly one/);
   await expectInvalidParams('weond_get_project_analytics', { projectId: 'p1', window: '90d' }, /24h, 7d, 30d/);
-  await expectInvalidParams('weond_manage_domains', { action: 'list' }, /workspaceId/);
-  await expectInvalidParams('weond_manage_domains', { action: 'add', workspaceId: 'ws_1' }, /hostname/);
-  await expectInvalidParams('weond_manage_domains', { action: 'verify' }, /domainId/);
-  await expectInvalidParams('weond_manage_crons', { action: 'create', projectId: 'p1', name: 'c', schedule: '* * * *', path: '/ok' }, /length >= 9/);
-  await expectInvalidParams('weond_manage_crons', { action: 'create', projectId: 'p1', name: 'c', schedule: '10 10 10 *', path: '/ok' }, /5-field/);
-  await expectInvalidParams('weond_manage_crons', { action: 'create', projectId: 'p1', name: 'c', schedule: '*/5 * * * *', path: '//bad' }, /start with "\/"/);
-  await expectInvalidParams('weond_manage_crons', { action: 'toggle', cronId: 'c1' }, /enabled/);
+  await expectInvalidParams('weond_list_domains', { }, /workspaceId/);
+  await expectInvalidParams('weond_add_domain', { workspaceId: 'ws_1' }, /hostname/);
+  await expectInvalidParams('weond_verify_domain', {}, /domainId/);
+  await expectInvalidParams('weond_create_cron', { projectId: 'p1', name: 'c', schedule: '* * * *', path: '/ok' }, /length >= 9/);
+  await expectInvalidParams('weond_create_cron', { projectId: 'p1', name: 'c', schedule: '10 10 10 *', path: '/ok' }, /5-field/);
+  await expectInvalidParams('weond_create_cron', { projectId: 'p1', name: 'c', schedule: '*/5 * * * *', path: '//bad' }, /start with "\/"/);
+  await expectInvalidParams('weond_toggle_cron', { cronId: 'c1' }, /enabled/);
   await expectInvalidParams('weond_update_project_settings', { projectId: 'p1' }, /At least one project setting/);
   await expectInvalidParams('weond_update_project_settings', { projectId: 'p1', port: 0, cfMode: 'containers' }, /background_worker/);
   await expectInvalidParams('weond_update_project_settings', { projectId: 'p1', previewPassword: 'secret' }, /Unexpected argument/);
@@ -418,26 +427,26 @@ test('weond_bind_plugin and all 4 new tools route and transform payloads properl
   assert.equal(requests.at(-1).url, 'https://api.weond.com/api/plugins/supabase/bind');
 
   // 2. Domains
-  const domList = await callTool('weond_manage_domains', { action: 'list', workspaceId: 'ws_1', projectId: 'p2' });
+  const domList = await callTool('weond_list_domains', { workspaceId: 'ws_1', projectId: 'p2' });
   assert.deepEqual(JSON.parse(domList.result.content[0].text).map((d) => d.id), ['d2']);
-  const domAdd = await callTool('weond_manage_domains', { action: 'add', projectId: 'p1', hostname: 'app.example.com' });
+  const domAdd = await callTool('weond_add_domain', { projectId: 'p1', hostname: 'app.example.com' });
   assert.equal(JSON.parse(domAdd.result.content[0].text).hostname, 'app.example.com');
-  const domVerify = await callTool('weond_manage_domains', { action: 'verify', domainId: 'd3' });
+  const domVerify = await callTool('weond_verify_domain', { domainId: 'd3' });
   assert.equal(JSON.parse(domVerify.result.content[0].text).status, 'verified');
-  const domUpdate = await callTool('weond_manage_domains', { action: 'update', domainId: 'alias:p1', redirectStatus: 307 });
+  const domUpdate = await callTool('weond_update_domain', { domainId: 'alias:p1', redirectStatus: 307 });
   assert.equal(JSON.parse(domUpdate.result.content[0].text).redirectStatus, 307);
-  const domDel = await callTool('weond_manage_domains', { action: 'delete', domainId: 'd3' });
+  const domDel = await callTool('weond_delete_domain', { domainId: 'd3' });
   assert.equal(JSON.parse(domDel.result.content[0].text).deleted, true);
 
   // 4. Crons (verify signingSecret is NOT requested in CronJobs)
-  const cronList = await callTool('weond_manage_crons', { action: 'list', projectId: 'p1' });
+  const cronList = await callTool('weond_list_crons', { projectId: 'p1' });
   assert.equal(JSON.parse(cronList.result.content[0].text)[0].hasSecret, true);
   assert.ok(!requests.at(-1).body.query.includes('signingSecret'));
-  await callTool('weond_manage_crons', { action: 'create', projectId: 'p1', name: 'sync', schedule: '*/15 * * * *', path: '/api/cron' });
-  await callTool('weond_manage_crons', { action: 'update', cronId: 'c2', schedule: '0 * * * *' });
-  await callTool('weond_manage_crons', { action: 'toggle', cronId: 'c2', enabled: false });
-  await callTool('weond_manage_crons', { action: 'run', cronId: 'c2' });
-  await callTool('weond_manage_crons', { action: 'delete', cronId: 'c2' });
+  await callTool('weond_create_cron', { projectId: 'p1', name: 'sync', schedule: '*/15 * * * *', path: '/api/cron' });
+  await callTool('weond_update_cron', { cronId: 'c2', schedule: '0 * * * *' });
+  await callTool('weond_toggle_cron', { cronId: 'c2', enabled: false });
+  await callTool('weond_run_cron', { cronId: 'c2' });
+  await callTool('weond_delete_cron', { cronId: 'c2' });
 
   // 5. Runtime logs
   const rtLogs = await callTool('weond_get_runtime_logs', {
@@ -882,9 +891,8 @@ test('Audit fixes: new plugin/env-group tools, protocolVersion negotiation, empt
   });
   assert.equal(JSON.parse(resDelVar.result.content[0].text).ok, true);
 
-  const resClearDom = await callTool('weond_manage_domains', {
-    action: 'update',
-    domainId: 'dom_1',
+  const resClearDom = await callTool('weond_update_domain', {
+        domainId: 'dom_1',
     redirectTarget: '',
     gitBranch: '',
   });
@@ -1039,10 +1047,10 @@ test('MCP security hardening: trimmed relative paths, URL/domain/env validation,
 
   // Domain hostname and redirectTarget validation
   for (const badHost of ['a.com?x=1', 'a.com#frag', 'user@a.com', 'a.com:8080', 'a.com/path']) {
-    await expectInvalidParams('weond_manage_domains', { action: 'add', workspaceId: 'ws_1', hostname: badHost });
+    await expectInvalidParams('weond_add_domain', { workspaceId: 'ws_1', hostname: badHost });
   }
   for (const badTarget of ['javascript:alert(1)', 'https://user:pass@example.com', 'user@example.com']) {
-    await expectInvalidParams('weond_manage_domains', { action: 'update', domainId: 'd1', redirectTarget: badTarget });
+    await expectInvalidParams('weond_update_domain', { domainId: 'd1', redirectTarget: badTarget });
   }
 
   // weond_set_env_var enforces ENV_KEY_RE and maxLength

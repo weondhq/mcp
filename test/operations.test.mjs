@@ -114,5 +114,35 @@ test('the server tells agents how to work with it', async () => {
   const { client } = clientWith();
   const answer = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, client);
   assert.match(answer.result.instructions, /weond_find_operations/);
-  assert.equal(answer.result.serverInfo.version, '2.3.0');
+  assert.equal(answer.result.serverInfo.version, '2.4.0');
+});
+
+test('the project list keeps what helps and leaves the settings out', async () => {
+  const deployment = { id: 'd1', status: 'failed', commitSha: 'abc', commitMessage: 'Fix', deployProvider: 'edge', artifactBytes: 1, previewHost: null, error: 'token weond_pat_abcdefghijklmnop1' };
+  const { client } = clientWith({
+    data: {
+      catalog: {
+        projects: [{
+          id: 'p1', name: 'Shop', slug: 'shop', primaryHost: '', customHost: 'shop.example', wafBlockedCountries: [], cpuLimit: '1',
+          deployments: Array.from({ length: 9 }, () => deployment),
+          env: [{ id: 'KEY', key: 'KEY', environments: ['production'], values: [{ fingerprint: 'f', readable: false }] }],
+          domains: [{ hostname: 'shop.example' }],
+        }],
+        domains: [{ id: 'dom1', projectId: 'p1', hostname: 'shop.example', status: 'verified', dnsProvider: 'x', addedBy: { name: 'Ada' } }],
+      },
+    },
+  });
+  const { projects, domains } = await executeTool(client, 'weond_list_projects', { workspaceId: 'ws_1' });
+  assert.deepEqual(Object.keys(projects[0]), ['id', 'name', 'slug', 'customHost', 'deployments', 'env']);
+  assert.equal(projects[0].deployments.length, 5);
+  assert.deepEqual(Object.keys(projects[0].deployments[0]), ['id', 'status', 'commitSha', 'commitMessage', 'error']);
+  assert.doesNotMatch(projects[0].deployments[0].error, /weond_pat_/);
+  assert.deepEqual(projects[0].env, [{ key: 'KEY', environments: ['production'] }]);
+  assert.deepEqual(domains, [{ id: 'dom1', projectId: 'p1', hostname: 'shop.example', status: 'verified' }]);
+});
+
+test('usage does not show the numbers of the payment provider', async () => {
+  const { client } = clientWith({ plan: 'pro', polarCustomerId: 'c', polarSubscriptionId: 's', mockMode: false }, { balanceCents: 0 }, { data: { usage: { plan: 'pro' } } });
+  const answer = await executeTool(client, 'weond_get_usage', { workspaceId: 'ws_1' });
+  assert.deepEqual(answer.subscription, { plan: 'pro' });
 });

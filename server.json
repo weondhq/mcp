@@ -3,17 +3,17 @@
   "name": "io.github.weondhq/mcp",
   "title": "Weond",
   "description": "Deploy Git repositories, read logs, and manage domains and env vars on Weond hosting.",
-  "websiteUrl": "https://weond.com/vibecoding",
+  "websiteUrl": "https://weond.com",
   "repository": {
     "url": "https://github.com/weondhq/mcp",
     "source": "github"
   },
-  "version": "2.3.0",
+  "version": "2.4.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@weond/mcp-server",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "transport": {
         "type": "stdio"
       }

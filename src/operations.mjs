@@ -1,13 +1,9 @@
 // Everything the Weond API can do, described in operations.json. The command line uses the same file.
-import { readFileSync } from 'node:fs';
+import CATALOG from './operations.json' with { type: 'json' };
 import { ToolValidationError, validateSchema } from './validate.mjs';
-
-const CATALOG = JSON.parse(readFileSync(new URL('./operations.json', import.meta.url), 'utf8'));
 
 export const OPERATIONS = CATALOG.operations;
 export const GROUPS = CATALOG.groups;
-
-const BY_ID = new Map(OPERATIONS.map((op) => [op.id, op]));
 
 // These only add something. Every other change replaces a value that existed before.
 const ADDS = /^(?:create|test|schedule|report-check|connect|bind|invite|resend|use|link|check|read)/;
@@ -63,14 +59,15 @@ function descriptionOf(op) {
 /** Every operation as a tool of its own, for clients without a limit on the number of tools. */
 export const OPERATION_TOOLS = OPERATIONS.map((op) => ({
   name: toolNameOfOperation(op),
+  title: op.id[0].toUpperCase() + op.id.slice(1),
   description: descriptionOf(op),
   inputSchema: schemaOfOperation(op),
   annotations: annotationsOfOperation(op),
 }));
 
-export function findOperations({ query = '', group = '' } = {}) {
+export function findOperations({ query = '', group = '' } = {}, operations = OPERATIONS) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = OPERATIONS.map((op) => {
+  const matches = operations.map((op) => {
     const [ownGroup] = op.id.split(' ');
     if (group && ownGroup !== group) return null;
     const text = `${op.id} ${op.about} ${GROUPS[ownGroup]}`.toLowerCase();
@@ -80,7 +77,11 @@ export function findOperations({ query = '', group = '' } = {}) {
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
   if (words.length === 0 && !group) {
-    return { groups: GROUPS, operations: OPERATIONS.map((op) => op.id) };
+    const used = new Set(operations.map((op) => op.id.split(' ')[0]));
+    return {
+      groups: Object.fromEntries(Object.entries(GROUPS).filter(([name]) => used.has(name))),
+      operations: operations.map((op) => op.id),
+    };
   }
   return {
     operations: matches.slice(0, 20).map(({ op }) => ({
@@ -93,8 +94,9 @@ export function findOperations({ query = '', group = '' } = {}) {
   };
 }
 
-export function operationById(id, kinds) {
-  const op = BY_ID.get(String(id).trim().replace(/^wec /, ''));
+export function operationById(id, kinds, operations = OPERATIONS) {
+  const wanted = String(id).trim().replace(/^wec /, '');
+  const op = operations.find((candidate) => candidate.id === wanted);
   if (!op) {
     throw new ToolValidationError(`Unknown operation "${id}". Use weond_find_operations to search for it.`);
   }
