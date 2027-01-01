@@ -184,3 +184,15 @@ test('marks tools that read, change, or destroy', () => {
     if (/delete|unbind|cancel|close|rollback/.test(name)) assert.ok(destructiveHint, name);
   }
 });
+
+test('the answer of a change hides secrets too', async () => {
+  const { runOperation } = await import('../src/operations.mjs');
+  const client = {
+    request: async () => ({ note: 'postgres://user:TopSecretDBPass@db.example/app' }),
+    scrubValue: (value) => JSON.parse(scrubSecrets(JSON.stringify(value))),
+  };
+  const change = { id: 'demo set', kind: 'change', params: [], request: { method: 'POST', path: '/demo' }, answer: 'note' };
+  const seen = JSON.stringify(await runOperation(client, change));
+  assert.ok(seen.includes('db.example'), seen);
+  assert.ok(!seen.includes('TopSecretDBPass'), seen);
+});

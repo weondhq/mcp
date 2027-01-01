@@ -225,5 +225,5 @@ export async function runOperation(client, op, args = {}) {
   if (op.showsSecret) {
     return { note: 'This answer has a secret that is shown only once. Give it to the user and do not repeat it later.', result };
   }
-  return op.kind === 'read' && typeof client.scrubValue === 'function' ? client.scrubValue(result) : result;
+  return typeof client.scrubValue === 'function' ? client.scrubValue(result) : result;
 }

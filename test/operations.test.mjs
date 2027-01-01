@@ -114,7 +114,7 @@ test('the server tells agents how to work with it', async () => {
   const { client } = clientWith();
   const answer = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, client);
   assert.match(answer.result.instructions, /weond_find_operations/);
-  assert.equal(answer.result.serverInfo.version, '2.4.0');
+  assert.equal(answer.result.serverInfo.version, '2.5.0');
 });
 
 test('the project list keeps what helps and leaves the settings out', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@weond/mcp-server",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "mcpName": "io.github.weondhq/mcp",
   "description": "Official Model Context Protocol (MCP) server for the Weond cloud platform.",
   "type": "module",
