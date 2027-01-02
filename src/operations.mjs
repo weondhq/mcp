@@ -6,7 +6,10 @@ export const OPERATIONS = CATALOG.operations;
 export const GROUPS = CATALOG.groups;
 
 // These only add something. Every other change replaces a value that existed before.
-const ADDS = /^(?:create|test|schedule|report-check|connect|bind|invite|resend|use|link|check|read)/;
+const ADDS = /^(?:create|test|schedule|report-check|connect|resend|use|link|check|read)/;
+
+// These add something too, but they give others access or send data to them, so a client should ask as well.
+const OPENS_ACCESS = /^(?:tokens|webhooks|drains|hooks|deploy-hooks) create$/;
 
 const JSON_TYPES = {
   integer: { type: 'integer' },
@@ -46,7 +49,7 @@ export function annotationsOfOperation(op) {
   const verb = op.id.split(' ')[1];
   return {
     readOnlyHint: op.kind === 'read',
-    destructiveHint: op.kind === 'delete' || (op.kind === 'change' && !ADDS.test(verb)),
+    destructiveHint: op.kind === 'delete' || (op.kind === 'change' && (!ADDS.test(verb) || OPENS_ACCESS.test(op.id))),
   };
 }
 
@@ -158,7 +161,11 @@ async function resolveProject(client, wanted) {
 async function resolveWorkspace(client, wanted) {
   const workspaces = await client.listWorkspaces();
   if (wanted) {
-    const found = workspaces.find((w) => w.id === wanted || same(w.publicId, wanted) || same(w.slug, wanted));
+    // An address can look like the ID of another workspace, so a real ID counts first.
+    const found =
+      workspaces.find((w) => w.id === wanted) ??
+      workspaces.find((w) => same(w.publicId, wanted)) ??
+      workspaces.find((w) => same(w.slug, wanted));
     if (!found) throw new ToolValidationError(`Workspace "${wanted}" not found.`);
     return found.id;
   }

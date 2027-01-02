@@ -42,19 +42,27 @@ export function loadCliStoredToken(tokenPath = resolveCliTokenPath()) {
   }
   return '';
 }
+// Every pattern has to stay linear: a log line can be megabytes long and its author may not be friendly.
+// A key without its end hides the rest of the text.
 const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]*)/g;
 const HEADER_COOKIE_SECRET_RE =
   /((?:x-weond-protection-bypass|x-api-key|x-auth-token)\s*[:=]\s*|(?:__weond_draft|weond_session)\s*=\s*)[^\s,;'"`]+/gi;
 const TOKEN_SCRUB_RE =
-  /(weond_(?:pat|con|ref|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wd[mh]_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[oprsu]_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})/gi;
+  /(weond_(?:pat|con|ref|cli|scim|gate|hook|bypass)_[a-zA-Z0-9_-]+|wd[mh]_[a-zA-Z0-9_-]+|polar_oat_[a-zA-Z0-9_-]+|github_pat_[a-zA-Z0-9_-]+|gh[oprsu]_[a-zA-Z0-9_-]+|sntrys_[a-zA-Z0-9_=-]+|sb_secret_[a-zA-Z0-9_-]+|ASIA[0-9A-Z]{16}|whsec_(?:cron_)?[a-zA-Z0-9_+/=-]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[a-zA-Z0-9_-]{10,2000}\.[a-zA-Z0-9_-]{10,8000}\.[a-zA-Z0-9_-]{10,})/gi;
 // These prefixes also occur inside ordinary words such as "core_js" and "task_test_run", so they count only
 // at the start of a word and with a digit.
 const SHORT_PREFIX_TOKEN_RE =
   /(?<![a-zA-Z0-9_])(?:re|sbp|sba|napi|(?:sk|rk)_(?:live|test))_(?=[a-zA-Z0-9_-]*\d)[a-zA-Z0-9_-]{6,}/gi;
+const DASH_PREFIX_TOKEN_RE = /(?<![a-zA-Z0-9_-])(?:glpat-[a-zA-Z0-9_-]{16,}|sk-[a-zA-Z0-9_-]{20,}|xox[abeprs]-[a-zA-Z0-9-]{10,}|npm_[a-zA-Z0-9]{30,})/g;
+// A variable with a telling name, as programs print it: DATABASE_PASSWORD=value, or API_KEY: value in capitals.
+const SECRET_NAME = '(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY|AUTH_KEY|SIGNING_KEY|ENCRYPTION_KEY|DATABASE_URL|POSTGRES_URL|MYSQL_URL|REDIS_URL|MONGO(?:DB)?_URI|SMTP_PASS|JWT_KEY)';
+const SECRET_VALUE = `("[^"\\r\\n]*"|'[^'\\r\\n]*'|[^\\s,;&}{"']{3,})`;
+const SECRET_ASSIGNMENT_RE = new RegExp(`(?<![a-zA-Z0-9_])([A-Z0-9_]{0,80}${SECRET_NAME}[A-Z0-9_]{0,80}["']?=)${SECRET_VALUE}`, 'gi');
+const SECRET_SETTING_RE = new RegExp(`(?<![a-zA-Z0-9_])([A-Z0-9_]{0,80}${SECRET_NAME}[A-Z0-9_]{0,80}["']?\\s*:\\s*)${SECRET_VALUE}`, 'g');
 const AUTHORIZATION_HEADER_RE = /(authorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+)[^\s,;'"`]+/gi;
 const AUTHORIZATION_SCHEME_RE = /(?<![a-zA-Z0-9_])(bearer|basic)(\s+)([a-zA-Z0-9._~+/=-]+)/gi;
-const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/g;
+const URL_CREDENTIALS_RE = /([a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/)([^:\s/@]*):([^@\s/]+)@/g;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const LOG_TEXT_FIELDS = ['message', 'line', 'text', 'error', 'stderr', 'stdout', 'detail', 'raw'];
 
@@ -134,6 +142,9 @@ export function scrubSecrets(text, extraSecrets = []) {
     .replace(HEADER_COOKIE_SECRET_RE, '$1[redacted]')
     .replace(TOKEN_SCRUB_RE, '[redacted]')
     .replace(SHORT_PREFIX_TOKEN_RE, '[redacted]')
+    .replace(DASH_PREFIX_TOKEN_RE, '[redacted]')
+    .replace(SECRET_ASSIGNMENT_RE, '$1[redacted]')
+    .replace(SECRET_SETTING_RE, '$1[redacted]')
     .replace(AUTHORIZATION_HEADER_RE, '$1[redacted]')
     .replace(AUTHORIZATION_SCHEME_RE, (match, scheme, _gap, value) =>
       looksLikeCredential(scheme, value) ? '[redacted]' : match
@@ -336,7 +347,7 @@ export class WeondClient {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/json',
-          'User-Agent': 'weond-mcp-server/2.5.0',
+          'User-Agent': 'weond-mcp-server/2.5.1',
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,

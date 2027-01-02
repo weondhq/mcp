@@ -196,3 +196,36 @@ test('the answer of a change hides secrets too', async () => {
   assert.ok(seen.includes('db.example'), seen);
   assert.ok(!seen.includes('TopSecretDBPass'), seen);
 });
+
+test('secrets in the forms that programs print are hidden, ordinary text stays', () => {
+  for (const [line, secret] of [
+    ['DATABASE_PASSWORD=hunter22 loaded', 'hunter22'],
+    ['{"API_KEY": "abc def"}', 'abc def'],
+    ['JWT_SECRET: s3cr3tvalue', 's3cr3tvalue'],
+    ['redis://:topsecret@cache:6379/0', 'topsecret'],
+    [`token glpat-${'a1'.repeat(10)}`, 'glpat-'],
+    [`sk-ant-${'a1'.repeat(15)}`, 'sk-ant'],
+    [`sb_secret_${'a1'.repeat(10)}`, 'sb_secret'],
+    [`xoxb-${'12'.repeat(8)}`, 'xoxb'],
+  ]) {
+    assert.ok(!scrubSecrets(line).includes(secret), line);
+  }
+  for (const line of ['Invalid token: expected string', 'task-sk-runner finished', 'https://example.com:8080/a@b', 'password: must be longer', 'tokens used: 120']) {
+    assert.equal(scrubSecrets(line), line);
+  }
+});
+
+test('the scrubbing takes linear time', () => {
+  const parts = ['A', 'TOKEN', 'a://', 'sk-', 'eyJ', 'eyJaaaaaaaaaa.', '-----BEGIN PRIVATE KEY-----', 'bearer ', 'authorization ', 'a:', '"', 'TOKEN="', 'weond_', 'xoxb-', ' '];
+  for (const part of parts) {
+    const text = part.repeat(Math.ceil(40_000 / part.length));
+    // The best of three, so that a busy computer does not fail the test.
+    let took = Infinity;
+    for (let run = 0; run < 3 && took >= 500; run++) {
+      const started = Date.now();
+      scrubSecrets(text);
+      took = Math.min(took, Date.now() - started);
+    }
+    assert.ok(took < 500, `${part}: ${took} ms`);
+  }
+});

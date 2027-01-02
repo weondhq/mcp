@@ -12,7 +12,7 @@ import { ToolValidationError, isPlainObject, validateToolArguments } from './val
 
 export const SERVER_INFO = {
   name: '@weond/mcp-server',
-  version: '2.5.0',
+  version: '2.5.1',
 };
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
@@ -883,9 +883,12 @@ const TOOL_DEFINITIONS = [
 
 const READ_ONLY_TOOLS = /^weond_(?:whoami|list_|get_|find_|run_read_)/;
 const DESTRUCTIVE_TOOLS = new Set([
+  'weond_redeploy',
   'weond_rollback_deployment',
   'weond_set_env_var',
   'weond_delete_env_var',
+  'weond_bind_plugin',
+  'weond_sync_plugin',
   'weond_unbind_plugin',
   'weond_update_domain',
   'weond_delete_domain',
